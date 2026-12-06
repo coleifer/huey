@@ -10,6 +10,7 @@ except ImportError:
 
 from huey.api import Huey
 from huey.constants import EmptyData
+from huey.exceptions import ConfigurationError
 from huey.storage import BaseStorage
 
 
@@ -20,7 +21,7 @@ class HueyStoreStorage(BaseStorage):
                  connection_pool=None, url=None, **connection_params):
         self.name = name
         self.blocking = blocking
-        self.read_timeout = int(read_timeout) * 1000
+        self.read_timeout = int(read_timeout * 1000)
 
         if Redis is None:
             raise ConfigurationError('"redis" python module not found, cannot '
@@ -62,7 +63,7 @@ class HueyStoreStorage(BaseStorage):
         if self.blocking:
             try:
                 return self.cmd('BDEQ', self.name, self.read_timeout)
-            except (TimeoutError, TypeError, IndexError):
+            except TimeoutError:
                 # Empty or timed out. ConnectionError propagates for backoff.
                 return None
         else:
@@ -111,8 +112,9 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('DEL', self.name, key) != 0
 
     def wait_result(self, key, timeout=None, backoff=1.15, max_delay=1.0):
+        timeout = int((timeout or 0) * 1000)
         try:
-            return self.cmd('WAIT', self.name, key, timeout or 0)
+            return self.cmd('WAIT', self.name, key, timeout) != 0
         except (ConnectionError, TimeoutError):
             return False
 
