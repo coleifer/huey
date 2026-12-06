@@ -112,7 +112,7 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('DEL', self.name, key) != 0
 
     def wait_result(self, key, timeout=None, backoff=1.15, max_delay=1.0):
-        timeout = int((timeout or 0) * 1000)
+        timeout = 0 if timeout is None else max(1, int(timeout * 1000))
         try:
             return self.cmd('WAIT', self.name, key, timeout) != 0
         except (ConnectionError, TimeoutError):
