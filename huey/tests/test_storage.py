@@ -824,3 +824,19 @@ class TestValkeyGlideStorage(StorageTests, BaseTestCase):
 
     def get_huey(self):
         return ValkeyGlideHuey(utc=False)
+
+
+from huey.contrib.hueystore import HueyStoreHuey
+
+def hueystore_running():
+    try:
+        return HueyStoreHuey().storage.conn.ping()
+    except Exception:
+        return False
+
+@unittest.skipIf(not hueystore_running(), 'hueystore server not running')
+class TestHueyStoreStorage(StorageTests, BaseTestCase):
+    supports_ttl = False
+
+    def get_huey(self):
+        return HueyStoreHuey(utc=False)
