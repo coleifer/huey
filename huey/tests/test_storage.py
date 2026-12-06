@@ -505,6 +505,7 @@ class TestSqliteStorage(StorageTests, BaseTestCase):
 
     def tearDown(self):
         super(TestSqliteStorage, self).tearDown()
+        self.huey.storage.conn.close()
         if os.path.exists('huey_storage.db'):
             os.unlink('huey_storage.db')
 
