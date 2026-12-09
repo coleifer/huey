@@ -837,7 +837,7 @@ def hueystore_running():
 
 @unittest.skipIf(not hueystore_running(), 'hueystore server not running')
 class TestHueyStoreStorage(StorageTests, BaseTestCase):
-    supports_ttl = False
+    supports_ttl = True
 
     def get_huey(self):
         return HueyStoreHuey(utc=False)

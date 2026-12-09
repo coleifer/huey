@@ -17,10 +17,12 @@ from huey.storage import BaseStorage
 class HueyStoreStorage(BaseStorage):
     redis_client = Redis
 
-    def __init__(self, name='huey', blocking=True, read_timeout=1,
-                 connection_pool=None, url=None, **connection_params):
+    def __init__(self, name='huey', blocking=True, result_ttl=None,
+                 read_timeout=1, connection_pool=None, url=None,
+                 **connection_params):
         self.name = name
         self.blocking = blocking
+        self.result_ttl = result_ttl
         self.read_timeout = int(read_timeout * 1000)
 
         if Redis is None:
@@ -94,7 +96,11 @@ class HueyStoreStorage(BaseStorage):
         self.cmd('SFLUSH', self.name)
 
     def put_data(self, key, value, is_result=False):
-        self.cmd('PUT', self.name, key, value)
+        if is_result and self.result_ttl:
+            ttl = max(1, int(self.result_ttl * 1000))
+        else:
+            ttl = 0
+        self.cmd('PUT', self.name, key, value, ttl)
 
     def peek_data(self, key):
         val = self.cmd('PEEK', self.name, key)
@@ -122,9 +128,8 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('HAS', self.name, key) != 0
 
     def put_if_empty(self, key, value, ttl=None):
-        if ttl is not None:
-            raise NotImplementedError('ttl is not supported yet')
-        return self.cmd('PUTNX', self.name, key, value) != 0
+        ttl = max(1, int(ttl * 1000)) if ttl else 0
+        return self.cmd('PUTNX', self.name, key, value, ttl) != 0
 
     def incr(self, key, amount=1):
         return self.cmd('INCR', self.name, key, amount)
