@@ -177,6 +177,18 @@ class HueyStoreStorage(BaseStorage):
     def flush_all(self):
         self.cmd('FLUSHALL', self.name)
 
+    def dlq_size(self):
+        return self.cmd('DLQLEN', self.name)
+
+    def dlq_items(self, limit=None):
+        return self.cmd('DLQITEMS', self.name, limit or 0)
+
+    def dlq_requeue(self, count=None):
+        return self.cmd('DLQREQUEUE', self.name, count or 0)
+
+    def flush_dlq(self):
+        self.cmd('DLQFLUSH', self.name)
+
 
 class HueyStoreHuey(Huey):
     storage_class = HueyStoreStorage

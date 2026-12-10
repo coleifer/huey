@@ -25,6 +25,7 @@ class BaseTestCase(unittest.TestCase):
     def setUp(self):
         super(BaseTestCase, self).setUp()
         self.huey = self.get_huey()
+        self.s = self.huey.storage
 
     def get_huey(self):
         return MemoryHuey(utc=False)
