@@ -94,6 +94,12 @@ class BaseStorage(object):
         """
         pass
 
+    def touch(self, receipt, timeout=None):
+        """
+        Set the deadline of `receipt` to `timeout` seconds in the future.
+        """
+        pass
+
     def queue_size(self):
         """
         Return the length of the queue.

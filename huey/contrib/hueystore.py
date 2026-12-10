@@ -98,6 +98,10 @@ class HueyStoreStorage(BaseStorage):
     def ack(self, receipt):
         return self.cmd('ACK', self.name, receipt)
 
+    def touch(self, receipt, timeout=None):
+        timeout = ttl_to_ms(timeout or self.lease_timeout)
+        return self.cmd('TOUCH', self.name, receipt, timeout) != 0
+
     def queue_size(self):
         return self.cmd('QLEN', self.name)
 

@@ -381,6 +381,11 @@ class Huey(object):
         if task.receipt is not None:
             return self.storage.ack(task.receipt)
 
+    def touch(self, task, timeout=None):
+        if task.receipt is None:
+            return
+        return self.storage.touch(task.receipt, timeout)
+
     def put(self, key, data):
         return self.storage.put_data(key, self.serializer.serialize(data))
 

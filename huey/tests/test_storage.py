@@ -921,3 +921,17 @@ class TestHueyStoreStorageAcks(BaseTestCase):
         self.assertTrue(self.s.ack(r3))
         self.assertEqual(self.s.dlq_items(), [])
         self.assertEqual(self.s.queue_size(), 0)
+
+    @slow_test()
+    def test_touch(self):
+        s = self.short_lease()
+        s.enqueue(b't1')
+        d, r = s.reserve()
+        self.assertTrue(s.touch(r, 60))
+
+        time.sleep(1.2)
+        self.assertEqual(s.dlq_size(), 0)
+        self.assertTrue(s.touch(r))
+        self.assertTrue(s.ack(r))
+
+        self.assertFalse(s.touch(9999))
