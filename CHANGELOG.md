@@ -3,6 +3,12 @@ Changelog
 
 ## Master
 
+* Add support for [hueystore](https://github.com/coleifer/hueystore) as a
+  storage engine. It's written in go and implements the Huey storage
+  primitives, plus supports leases/ack and a dead-letter-queue. I may extend
+  some of the other storages that people *actually* use to also support these
+  new interfaces, but for now this is a start.
+
 [View commits](https://github.com/coleifer/huey/compare/3.5.4...master)
 
 ## 3.5.4
