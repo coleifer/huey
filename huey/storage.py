@@ -78,6 +78,22 @@ class BaseStorage(object):
         """
         raise NotImplementedError
 
+    def reserve(self):
+        """
+        Dequeue the next task and return (data, receipt). The receipt is an
+        opaque identifier passed to ack() once the task has been executed.
+        Storages without acknowledgments return (data, None).
+
+        :return: ``(data, receipt)``
+        """
+        return self.dequeue(), None
+
+    def ack(self, receipt):
+        """
+        Acknowledge a task returned by `reserve()`.
+        """
+        pass
+
     def queue_size(self):
         """
         Return the length of the queue.

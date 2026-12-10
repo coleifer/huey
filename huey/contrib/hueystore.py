@@ -14,16 +14,25 @@ from huey.exceptions import ConfigurationError
 from huey.storage import BaseStorage
 
 
+def ttl_to_ms(ttl):
+    return max(1, int(ttl * 1000)) if ttl else 0
+
+
 class HueyStoreStorage(BaseStorage):
     redis_client = Redis
 
-    def __init__(self, name='huey', blocking=True, result_ttl=None,
-                 read_timeout=1, connection_pool=None, url=None,
-                 **connection_params):
+    def __init__(self, name='huey', blocking=True, acks=False, result_ttl=None,
+                 read_timeout=1, lease_timeout=None, connection_pool=None,
+                 url=None, **connection_params):
         self.name = name
         self.blocking = blocking
+        self.acks = acks
         self.result_ttl = result_ttl
-        self.read_timeout = int(read_timeout * 1000)
+        self.read_timeout = read_timeout
+        self.lease_timeout = lease_timeout
+
+        if self.acks and not self.blocking:
+            raise ConfigurationError('blocking must be enabled when acks=True')
 
         if Redis is None:
             raise ConfigurationError('"redis" python module not found, cannot '
@@ -64,12 +73,30 @@ class HueyStoreStorage(BaseStorage):
     def dequeue(self):
         if self.blocking:
             try:
-                return self.cmd('BDEQ', self.name, self.read_timeout)
+                return self.cmd('BDEQ', self.name,
+                                ttl_to_ms(self.read_timeout))
             except TimeoutError:
                 # Empty or timed out. ConnectionError propagates for backoff.
                 return None
         else:
             return self.cmd('DEQ', self.name)
+
+    def reserve(self):
+        if not self.acks:
+            return super(HueyStoreStorage, self).reserve()
+        try:
+            result = self.cmd('BLEASE', self.name,
+                              ttl_to_ms(self.read_timeout),
+                              ttl_to_ms(self.lease_timeout))
+        except TimeoutError:
+            result = None
+        if result is None:
+            return (None, None)
+        receipt, data = result
+        return (data, receipt)
+
+    def ack(self, receipt):
+        return self.cmd('ACK', self.name, receipt)
 
     def queue_size(self):
         return self.cmd('QLEN', self.name)
@@ -96,10 +123,7 @@ class HueyStoreStorage(BaseStorage):
         self.cmd('SFLUSH', self.name)
 
     def put_data(self, key, value, is_result=False):
-        if is_result and self.result_ttl:
-            ttl = max(1, int(self.result_ttl * 1000))
-        else:
-            ttl = 0
+        ttl = ttl_to_ms(self.result_ttl) if is_result else 0
         self.cmd('PUT', self.name, key, value, ttl)
 
     def peek_data(self, key):
@@ -118,7 +142,7 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('DEL', self.name, key) != 0
 
     def wait_result(self, key, timeout=None, backoff=1.15, max_delay=1.0):
-        timeout = 0 if timeout is None else max(1, int(timeout * 1000))
+        timeout = ttl_to_ms(timeout)
         try:
             return self.cmd('WAIT', self.name, key, timeout) != 0
         except (ConnectionError, TimeoutError):
@@ -128,7 +152,7 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('HAS', self.name, key) != 0
 
     def put_if_empty(self, key, value, ttl=None):
-        ttl = max(1, int(ttl * 1000)) if ttl else 0
+        ttl = ttl_to_ms(ttl)
         return self.cmd('PUTNX', self.name, key, value, ttl) != 0
 
     def incr(self, key, amount=1):

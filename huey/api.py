@@ -371,9 +371,15 @@ class Huey(object):
         return results
 
     def dequeue(self):
-        data = self.storage.dequeue()
+        data, receipt = self.storage.reserve()
         if data is not None:
-            return self.deserialize_task(data)
+            task = self.deserialize_task(data)
+            task.receipt = receipt
+            return task
+
+    def ack(self, task):
+        if task.receipt is not None:
+            return self.storage.ack(task.receipt)
 
     def put(self, key, data):
         return self.storage.put_data(key, self.serializer.serialize(data))
@@ -495,6 +501,8 @@ class Huey(object):
         except KeyboardInterrupt:
             logger.warning('Received exit signal, %s did not finish.', task.id)
             self._emit(S.SIGNAL_INTERRUPTED, task)
+            # Clear receipt so consumer doesn't ack an interrupted task.
+            task.receipt = None
             return
         except Exception as exc:
             logger.exception('Unhandled exception in task %s.', task.id)
@@ -822,6 +830,7 @@ class Task(object):
         self.timeout = timeout if timeout is not None else self.default_timeout
         self.chord_config = chord_config
         self._deadline = None
+        self.receipt = None
 
         self.on_complete = on_complete
         self.on_error = on_error

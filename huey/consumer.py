@@ -133,6 +133,12 @@ class Worker(BaseProcess):
                 except Exception:
                     self._logger.exception('Unhandled error during execution '
                                            'of task %s.', task.id)
+                else:
+                    try:
+                        self.huey.ack(task)
+                    except Exception:
+                        self._logger.exception('Unhandled error ack-ing '
+                                               'task %s.', task.id)
                 if self.max_tasks and self.task_count >= self.max_tasks:
                     self._logger.info('Worker reached max tasks (%d), '
                                       'exiting.', self.max_tasks)
