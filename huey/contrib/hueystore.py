@@ -51,10 +51,12 @@ class HueyStoreStorage(BaseStorage):
                 '"url", "connection_pool", or "connection_params"')
 
         if url:
-            connection_pool = ConnectionPool.from_url(url, protocol=2)
+            connection_pool = ConnectionPool.from_url(url, protocol=2,
+                                                      socket_timeout=None)
         elif connection_pool is None:
             connection_params.setdefault('port', 6377)
             connection_params.setdefault('protocol', 2)
+            connection_params.setdefault('socket_timeout', None)
             connection_pool = ConnectionPool(**connection_params)
 
         self.pool = connection_pool
