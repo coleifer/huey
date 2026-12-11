@@ -36,6 +36,7 @@ class MiniHuey(object):
         self._shutdown = Event()
         self._pool = Pool(pool_size)
         self._run_t = None
+        self.storage = None
 
     def task(self, validate_func=None):
         if validate_func is not None:
