@@ -9,6 +9,10 @@ jobs:
         image: redis
         ports:
           - 6379:6379
+      hueystore:
+        image: ghcr.io/coleifer/hueystore
+        ports:
+          - 6377:6377
       postgres:
         image: postgres
         env:
