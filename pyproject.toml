@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "huey"
 dynamic = ["version"]
 description = "a little task queue"
 readme = "README.rst"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Charles Leifer", email = "coleifer@gmail.com" }
 ]
