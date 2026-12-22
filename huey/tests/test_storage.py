@@ -11,6 +11,7 @@ import time
 import unittest
 import uuid
 from queue import Queue
+from unittest import mock
 
 try:
     import cysqlite
@@ -269,6 +270,13 @@ class TestMemoryStorage(StorageTests, BaseTestCase):
     def test_put_if_empty_ttl(self):
         self.assertTrue(self.s.put_if_empty(b'k1', b'v1', ttl=1))
         self.assertFalse(self.s.put_if_empty(b'k1', b'v2', ttl=1))
+
+    def test_wait_result_caps_sleep(self):
+        with mock.patch('time.sleep', wraps=time.sleep) as sleep:
+            self.assertFalse(self.s.wait_result('missing', timeout=0.15))
+
+        # Uncapped, the first three sleeps would total 0.174s.
+        self.assertTrue(sum(c.args[0] for c in sleep.mock_calls) < 0.16)
 
     def test_put_if_empty_concurrent(self):
         nthreads, nkeys = 8, 20

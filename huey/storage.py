@@ -232,9 +232,13 @@ class BaseStorage(object):
         while True:
             if self.has_data_for_key(key):
                 return True
-            if deadline is not None and time.monotonic() >= deadline:
-                return False
-            time.sleep(min(delay, max_delay))
+            delay = min(delay, max_delay)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                delay = min(delay, remaining)
+            time.sleep(delay)
             delay *= backoff
 
     def delete_data(self, key):

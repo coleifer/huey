@@ -1,4 +1,5 @@
 import asyncio
+from unittest import mock
 
 from huey.api import Result
 from huey.api import Task
@@ -38,6 +39,15 @@ class TestAsyncioHelpers(BaseTestCase):
         async def main():
             return await aget_result(res, timeout=0.05)
         self.assertRaises(ResultTimeout, asyncio.run, main())
+
+    def test_aget_result_timeout_caps_sleep(self):
+        res = Result(self.huey, Task(id='missing'))
+        with mock.patch('asyncio.sleep', wraps=asyncio.sleep) as sleep:
+            with self.assertRaises(ResultTimeout):
+                asyncio.run(aget_result(res, timeout=0.15))
+
+        # Uncapped, the first two sleeps would total 0.215s.
+        self.assertTrue(sum(c.args[0] for c in sleep.mock_calls) < 0.16)
 
     def test_aget_result_group(self):
         @self.huey.task()
