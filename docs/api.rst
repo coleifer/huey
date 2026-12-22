@@ -868,7 +868,8 @@ Huey object
 
         :param id: the task's unique identifier.
         :param bool blocking: whether to block while waiting for task result
-        :param timeout: number of seconds to block (if ``blocking=True``)
+        :param timeout: number of seconds to block (if ``blocking=True``).
+            ``None`` or ``0`` blocks indefinitely.
         :param backoff: amount to backoff delay each iteration of loop
         :param max_delay: maximum amount of time to wait between iterations when
             attempting to fetch result.
@@ -2006,7 +2007,8 @@ Result
     .. py:method:: get(blocking=False, timeout=None, backoff=1.15, max_delay=1.0, revoke_on_timeout=False, preserve=False)
 
         :param bool blocking: whether to block while waiting for task result
-        :param timeout: number of seconds to block (if ``blocking=True``)
+        :param timeout: number of seconds to block (if ``blocking=True``).
+            ``None`` or ``0`` blocks indefinitely.
         :param backoff: amount to backoff delay each iteration of loop
         :param max_delay: maximum amount of time to wait between iterations when
             attempting to fetch result.

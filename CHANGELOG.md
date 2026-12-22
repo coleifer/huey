@@ -3,6 +3,15 @@ Changelog
 
 ## Master
 
+* A `timeout` of `0` means no timeout when waiting on a result with 
+  `Result.get()` or `aget_result()`.
+* Fix `notify_result` waits being cut short by the redis-py socket timeout,
+  which defaults to 5 seconds as of redis-py 8.
+* Fix a `notify_result` waiter blocking until its timeout when another waiter
+  took the notification.
+* A connection error while waiting on a result with `notify_result` propagates
+  instead of raising `ResultTimeout`.
+
 [View commits](https://github.com/coleifer/huey/compare/3.5.5...master)
 
 ## 3.5.5

@@ -22,10 +22,9 @@ except ImportError:
 try:
     from redis import ConnectionPool
     from redis import Redis
-    from redis.exceptions import ConnectionError
     from redis.exceptions import TimeoutError
 except ImportError:
-    ConnectionPool = Redis = ConnectionError = TimeoutError = None
+    ConnectionPool = Redis = TimeoutError = None
 
 try:
     import psycopg
@@ -221,13 +220,13 @@ class BaseStorage(object):
         """
         Block until a result is available for the given key, or until the
         timeout expires. Returns True if the result is available, or False if
-        the timeout expired.
+        the timeout expired. A timeout of None or 0 waits indefinitely.
 
         The default implementation polls with exponential backoff, but Redis
         subclasses provide option to override with BLPOP for lower latency
         result notification (specify notify_result=True).
         """
-        deadline = None if timeout is None else time.monotonic() + timeout
+        deadline = time.monotonic() + timeout if timeout else None
         delay = 0.05
         while True:
             if self.has_data_for_key(key):
@@ -635,19 +634,26 @@ class RedisStorage(BaseStorage):
             return super(RedisStorage, self).wait_result(key, timeout,
                                                          backoff, max_delay)
 
-        if self.has_data_for_key(key):
-            return True
+        # Block in read_timeout slices, as dequeue() does, so the wait does not
+        # depend on the socket timeout of the connection pool.
         nkey = self.notify_prefix + key
-        try:
-            result = self.conn.blpop(nkey, timeout=timeout or 0)
-        except (ConnectionError, TimeoutError):
-            return False
-
-        if result is not None:
-            self.conn.delete(nkey)
-            return True
-
-        return self.has_data_for_key(key)
+        deadline = time.monotonic() + timeout if timeout else None
+        while True:
+            if self.has_data_for_key(key):
+                return True
+            block = self.read_timeout or 1
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                # Redis 6 truncates a timeout under 1ms to 0, blocking forever.
+                block = max(0.01, min(block, remaining))
+            try:
+                if self.conn.blpop(nkey, timeout=block) is not None:
+                    self.conn.delete(nkey)
+                    return True
+            except TimeoutError:
+                pass  # Socket timeout is shorter than read_timeout.
 
     def has_data_for_key(self, key):
         return self.conn.hexists(self.result_key, key)

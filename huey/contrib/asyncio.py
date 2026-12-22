@@ -49,7 +49,7 @@ async def aget_result(res, backoff=1.15, max_delay=1.0, preserve=False,
     not block).
     """
     delay = 0.1
-    deadline = None if timeout is None else time.monotonic() + timeout
+    deadline = time.monotonic() + timeout if timeout else None
     while res._get(preserve) is EmptyData:
         delay = min(delay, max_delay)
         if deadline is not None:

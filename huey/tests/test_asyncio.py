@@ -49,6 +49,15 @@ class TestAsyncioHelpers(BaseTestCase):
         # Uncapped, the first two sleeps would total 0.215s.
         self.assertTrue(sum(c.args[0] for c in sleep.mock_calls) < 0.16)
 
+    def test_aget_result_zero_timeout(self):
+        # Zero means no timeout. The result is stored during the first sleep.
+        res = Result(self.huey, Task(id='t1'))
+
+        async def store(_):
+            self.huey.put_result('t1', 3)
+        with mock.patch('asyncio.sleep', side_effect=store):
+            self.assertEqual(asyncio.run(aget_result(res, timeout=0)), 3)
+
     def test_aget_result_group(self):
         @self.huey.task()
         def task_a(n):

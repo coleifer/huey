@@ -12,6 +12,7 @@ ready. For a complete example of using Huey in an async web application, see
 
     :param Result res: a result handle returned when calling a task.
     :param timeout: seconds to wait before raising :py:class:`ResultTimeout`.
+        ``None`` or ``0`` waits indefinitely.
     :return: task return value.
 
     Example:

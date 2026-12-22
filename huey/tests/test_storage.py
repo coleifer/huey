@@ -278,6 +278,12 @@ class TestMemoryStorage(StorageTests, BaseTestCase):
         # Uncapped, the first three sleeps would total 0.174s.
         self.assertTrue(sum(c.args[0] for c in sleep.mock_calls) < 0.16)
 
+    def test_wait_result_zero_timeout(self):
+        # Zero means no timeout. The result is stored during the first sleep.
+        store = lambda _: self.s.put_data('k1', b'v1')
+        with mock.patch('time.sleep', side_effect=store):
+            self.assertTrue(self.s.wait_result('k1', timeout=0))
+
     def test_put_if_empty_concurrent(self):
         nthreads, nkeys = 8, 20
         barrier = threading.Barrier(nthreads)
@@ -369,6 +375,34 @@ class TestRedisStorageWaitResult(TestRedisStorage):
         self.s.put_data(key, b'v1', is_result=True)
         for t in threads: t.join()
         self.assertEqual([q.get(), q.get()], [True, True])
+
+    def test_wait_result_socket_timeout(self):
+        # The wait outlasts a socket timeout shorter than read_timeout.
+        s = RedisHuey(utc=False, notify_result=True,
+                      socket_timeout=0.1).storage
+        key = str(uuid.uuid4())
+        timer = threading.Timer(0.3, self.s.put_data, (key, b'v1', True))
+        timer.start()
+        self.assertTrue(s.wait_result(key, timeout=5))
+        timer.join()
+
+    def test_wait_result_read_timeout(self):
+        # BLPOP blocks for read_timeout at most. A result whose notification
+        # went to another waiter is found on the next pass.
+        for timeout in (None, 0, 30):
+            key = str(uuid.uuid4())
+            store = lambda *a, **kw: self.s.put_data(key, b'v1')
+            with mock.patch.object(self.s.conn, 'blpop',
+                                   side_effect=store) as blpop:
+                self.assertTrue(self.s.wait_result(key, timeout))
+            blpop.assert_called_once_with(self.s.notify_prefix + key,
+                                          timeout=1)
+
+    def test_wait_result_connection_error(self):
+        # A dropped connection is not reported as a timeout.
+        with mock.patch.object(self.s.conn, 'blpop',
+                               side_effect=RedisConnectionError):
+            self.assertRaises(RedisConnectionError, self.s.wait_result, 'k1')
 
 
 @requires_redis
