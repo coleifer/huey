@@ -3,6 +3,10 @@ Changelog
 
 ## Master
 
+[View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
+
+## 3.5.6
+
 * A `timeout` of `0` means no timeout when waiting on a result with 
   `Result.get()` or `aget_result()`.
 * Fix `notify_result` waits being cut short by the redis-py socket timeout,
@@ -14,7 +18,7 @@ Changelog
 * Revoking or rescheduling a task while it is executing prevents any subsequent
   retries, previously the revocation was lost, fixes #934.
 
-[View commits](https://github.com/coleifer/huey/compare/3.5.5...master)
+[View commits](https://github.com/coleifer/huey/compare/3.5.5...3.5.6)
 
 ## 3.5.5
 

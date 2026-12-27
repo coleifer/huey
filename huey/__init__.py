@@ -1,6 +1,6 @@
 __author__ = 'Charles Leifer'
 __license__ = 'MIT'
-__version__ = '3.5.5'
+__version__ = '3.5.6'
 
 from huey.api import BlackHoleHuey
 from huey.api import CySqliteHuey
