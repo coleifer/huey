@@ -3,6 +3,9 @@ Changelog
 
 ## Master
 
+* `Result.reschedule()` no longer revokes the original task when given an
+  invalid `eta` or `delay`, fixes #936.
+
 [View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
 
 ## 3.5.6

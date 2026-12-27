@@ -1292,7 +1292,6 @@ class Result(object):
         # is done to check if the task has already run, however). Then the
         # original task's data is used to enqueue a new task with a new task ID
         # and execution_time.
-        self.revoke()
         if eta is not None or delay is not None:
             eta = normalize_time(eta, delay, self.huey.utc)
         if preserve_pipeline:
@@ -1314,6 +1313,8 @@ class Result(object):
             chord_config=self.task.chord_config,
             on_complete=on_complete,
             on_error=on_error)
+
+        self.revoke()
         return self.huey.enqueue(task)
 
     def reset(self):
