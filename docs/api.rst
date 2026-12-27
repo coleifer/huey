@@ -2042,7 +2042,8 @@ Result
         :param bool revoke_once: revoke only once.
 
         Revoke the given task. Unless it is in the process of executing, the
-        task will be discarded without being executed.
+        task will be discarded without being executed. If the task is executing,
+        the current attempt will finish but will not be retried.
 
         .. code-block:: python
 

@@ -352,6 +352,38 @@ class TestQueue(BaseTestCase):
         self.assertFalse(r2.is_revoked())
         self.assertEqual(self.huey.result_count(), 1)  # t1's revoke id.
 
+    def test_revoke_while_executing(self):
+        state = []
+
+        @self.huey.task()
+        def task_a(error):
+            state.append(error)
+            r.revoke()
+            if error is not None:
+                raise error
+
+        # The attempt finishes, and the retry is discarded.
+        for error, retries in ((TestError, 2), (RetryTask, 0)):
+            r = task_a(error, retries=retries)
+            self.assertTrue(self.execute_next() is None)
+            self.assertTrue(r.is_revoked())
+            self.assertEqual(len(self.huey), 1)
+
+            self.assertTrue(self.execute_next() is None)
+            self.assertFalse(r.is_revoked())
+            self.assertEqual(len(self.huey), 0)
+
+        self.assertEqual(state, [TestError, RetryTask])
+
+        # No retry follows, so the flag is cleared after the attempt.
+        for error in (TestError, None):
+            r = task_a(error)
+            self.assertTrue(self.execute_next() is None)
+            self.assertFalse(r.is_revoked())
+            self.assertEqual(len(self.huey), 0)
+
+        self.assertEqual(state, [TestError, RetryTask, TestError, None])
+
     def test_revoke_by_id(self):
         state = []
         @self.huey.task()
@@ -542,6 +574,26 @@ class TestQueue(BaseTestCase):
         result = Result(self.huey, Task(id='tx'))
         self.assertRaises(ResultTimeout,
                           lambda: result.get(blocking=True))
+
+    def test_reschedule_while_executing(self):
+        state = []
+        rescheduled = []
+
+        @self.huey.task(retries=1, context=True)
+        def task_a(task=None):
+            state.append(task.id)
+            if not rescheduled:
+                rescheduled.append(r.reschedule())
+            raise TestError()
+
+        r = task_a()
+        while len(self.huey):
+            self.execute_next()
+
+        # Only the new task is retried.
+        rs, = rescheduled
+        self.assertEqual(state, [r.id, rs.id, rs.id])
+        self.assertFalse(r.is_revoked())
 
     def test_reschedule_no_delay(self):
         state = []

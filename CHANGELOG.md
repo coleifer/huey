@@ -11,6 +11,8 @@ Changelog
   took the notification.
 * A connection error while waiting on a result with `notify_result` propagates
   instead of raising `ResultTimeout`.
+* Revoking or rescheduling a task while it is executing prevents any subsequent
+  retries, previously the revocation was lost, fixes #934.
 
 [View commits](https://github.com/coleifer/huey/compare/3.5.5...master)
 
