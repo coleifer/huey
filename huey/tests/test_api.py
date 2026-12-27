@@ -352,6 +352,47 @@ class TestQueue(BaseTestCase):
         self.assertFalse(r2.is_revoked())
         self.assertEqual(self.huey.result_count(), 1)  # t1's revoke id.
 
+    def test_revoke_during_execution_stops_retries(self):
+        state = []
+
+        @self.huey.task(retries=2)
+        def task_a():
+            state.append(1)
+            if len(state) == 1:
+                # Revoke this instance while its first attempt is running.
+                result.revoke()
+            raise TestError()
+
+        result = task_a()
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(state, [1])
+        self.assertTrue(result.is_revoked())
+        self.assertEqual(len(self.huey), 1)
+
+        # The retry is discarded rather than executed.
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(state, [1])
+        self.assertFalse(result.is_revoked())
+        self.assertEqual(len(self.huey), 0)
+
+    def test_revoke_during_final_attempt_is_cleared(self):
+        state = []
+
+        @self.huey.task()
+        def task_a():
+            state.append(1)
+            result.revoke()
+            raise TestError()
+
+        result = task_a()
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(state, [1])
+
+        # No retry follows, so the revocation flag is cleared and does not
+        # linger in storage.
+        self.assertFalse(result.is_revoked())
+        self.assertEqual(len(self.huey), 0)
+
     def test_revoke_by_id(self):
         state = []
         @self.huey.task()

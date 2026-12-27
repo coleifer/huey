@@ -517,8 +517,11 @@ class Huey(object):
             logger.info('%s executed in %0.3fs', task, duration)
 
         # Clear the flag if this instance of the task was revoked after it
-        # began executing. Expiring storages implement pop_data as a peek.
-        if not isinstance(task, PeriodicTask):
+        # began executing, unless the task will be retried: the retry must
+        # still see the revocation and be discarded instead of executing.
+        # Expiring storages implement pop_data as a peek.
+        if not isinstance(task, PeriodicTask) and \
+           (exception is None or not task.retries):
             self.delete(task.revoke_id)
 
         store = self.results and not isinstance(task, PeriodicTask)
