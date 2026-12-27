@@ -575,6 +575,19 @@ class TestQueue(BaseTestCase):
         self.assertRaises(ResultTimeout,
                           lambda: result.get(blocking=True))
 
+    def test_invalid_reschedule_keeps_original_task(self):
+        @self.huey.task()
+        def task_a(n):
+            return n + 1
+
+        result = task_a(2)
+        eta = datetime.datetime(2000, 1, 1)
+        self.assertRaises(ValueError, result.reschedule, eta=eta, delay=60)
+        self.assertFalse(result.is_revoked())
+        self.assertEqual(len(self.huey), 1)
+        self.assertEqual(self.execute_next(), 3)
+        self.assertEqual(result.get(), 3)
+
     def test_reschedule_while_executing(self):
         state = []
         rescheduled = []
