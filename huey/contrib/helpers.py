@@ -37,8 +37,6 @@ class RedisSemaphore(object):
         self.value = value
         self.timeout = timeout or 300
 
-        self.huey._locks.add(self.key)
-
     @property
     def conn(self):
         conn = getattr(self.huey.storage, 'conn', None)
