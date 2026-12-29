@@ -75,6 +75,15 @@ class TestNormalizeTime(unittest.TestCase):
         # When utc=True there's no change, since the timestamp is already UTC.
         self.assertEqual(normalize_time(ts, utc=True), ts_local)
 
+    def test_normalize_time_preserves_microseconds(self):
+        ts_local = datetime.datetime(2000, 1, 1, 12, 0, 0, 123456)
+        self.assertEqual(normalize_time(ts_local, utc=True),
+                         ts_local + datetime.timedelta(hours=8))
+
+        ts_utc = ts_local.replace(tzinfo=datetime.timezone.utc)
+        self.assertEqual(normalize_time(ts_utc, utc=False),
+                         ts_local - datetime.timedelta(hours=8))
+
     def test_zero_delay(self):
         # A delay of zero means "now" -- it is not treated as missing.
         for utc in (False, True):
