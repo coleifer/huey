@@ -907,6 +907,38 @@ class TestQueue(BaseTestCase):
         self.assertEqual(self.huey.result_count(), 0)
         self.assertEqual(len(self.huey), 0)
 
+    def test_unserializable_result(self):
+        # Task fails if the return value cannot be stored.
+        @self.huey.task(retries=1)
+        def task_a():
+            return (i for i in range(3))
+
+        state = []
+        @self.huey.post_execute()
+        def hook(task, task_value, exc):
+            state.append((task_value, type(exc)))
+
+        r = task_a()
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(len(self.huey), 1)  # Retry.
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(len(self.huey), 0)
+
+        err = self.trap_exception(r)
+        self.assertIn('pickle', err.metadata['error'])
+        self.assertEqual(state, [(None, TypeError)] * 2)
+
+    def test_store_result_error(self):
+        # Storage failure does not cause a successful task to be retried.
+        @self.huey.task(retries=1)
+        def task_a():
+            return 1
+
+        task_a()
+        with mock.patch.object(self.s, 'put_data', side_effect=OSError):
+            self.assertRaises(OSError, self.execute_next)
+        self.assertEqual(len(self.huey), 0)
+
     def test_subtask_error(self):
         @self.huey.task()
         def task_i(a):

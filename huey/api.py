@@ -452,6 +452,8 @@ class Huey(object):
         exception = None
         retry_eta = None
         task_value = None
+        result = None
+        store = self.results and not isinstance(task, PeriodicTask)
 
         if task.timeout:
             task._deadline = start + task.timeout
@@ -465,6 +467,10 @@ class Huey(object):
                 # notify_interrupted_tasks() may have already popped it.
                 self._tasks_in_flight.discard(task)
                 duration = time.monotonic() - start
+
+            # Task fails if the return value cannot be serialized.
+            if store and (task_value is not None or self.store_none):
+                result = self.serializer.serialize(task_value)
         except TaskTimeout as exc:
             logger.warning('Task %s timed out after %ss.', task.id,
                            task.timeout)
@@ -522,10 +528,9 @@ class Huey(object):
         if final and not isinstance(task, PeriodicTask):
             self.delete(task.revoke_id)
 
-        store = self.results and not isinstance(task, PeriodicTask)
         if exception is None:
-            if store and (task_value is not None or self.store_none):
-                self.put_result(task.id, task_value)
+            if result is not None:
+                self.storage.put_data(task.id, result, is_result=True)
             self._run_post_execute(task, task_value, exception)
             self._emit(S.SIGNAL_COMPLETE, task)
             if task.on_complete:
@@ -534,6 +539,7 @@ class Huey(object):
             if task.chord_config is not None:
                 self._check_chord(task.chord_config, task_value)
         else:
+            task_value = None
             surface = final or (self.store_intermediate_errors and
                                 not isinstance(exception, RETRYING_EXCEPTIONS))
             if surface:
