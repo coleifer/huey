@@ -7,6 +7,8 @@ Changelog
   datetime. Previously a task could run up to a second early, #937.
 * Fix `FileStorage` reading and flushing data without holding the lock, which
   could raise `FileNotFoundError` when another process removed the file, #938.
+* When results are not stored, a task whose return value cannot be serialized
+  for the next task in its pipeline or its chord is treated as failed, #940.
 
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 

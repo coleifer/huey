@@ -452,7 +452,6 @@ class Huey(object):
         exception = None
         retry_eta = None
         task_value = None
-        result = None
         store = self.results and not isinstance(task, PeriodicTask)
 
         if task.timeout:
@@ -469,7 +468,7 @@ class Huey(object):
                 duration = time.monotonic() - start
 
             # Task fails if the return value cannot be serialized.
-            if store and (task_value is not None or self.store_none):
+            if store or task.on_complete or task.chord_config:
                 result = self.serializer.serialize(task_value)
         except TaskTimeout as exc:
             logger.warning('Task %s timed out after %ss.', task.id,
@@ -529,7 +528,7 @@ class Huey(object):
             self.delete(task.revoke_id)
 
         if exception is None:
-            if result is not None:
+            if store and (task_value is not None or self.store_none):
                 self.storage.put_data(task.id, result, is_result=True)
             self._run_post_execute(task, task_value, exception)
             self._emit(S.SIGNAL_COMPLETE, task)

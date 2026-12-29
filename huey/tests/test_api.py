@@ -928,6 +928,42 @@ class TestQueue(BaseTestCase):
         self.assertIn('pickle', err.metadata['error'])
         self.assertEqual(state, [(None, TypeError)] * 2)
 
+    def test_unserializable_result_not_stored(self):
+        self.huey.results = False
+        state = []
+
+        @self.huey.task(retries=1)
+        def task_a():
+            return (i for i in range(3))
+
+        @self.huey.task()
+        def task_b(value):
+            state.append(value)
+            return value
+
+        @self.huey.task()
+        def task_err(exc):
+            state.append(type(exc))
+
+        # The value is passed to the next task, so it must be serializable.
+        self.huey.enqueue(task_a.s().then(task_b).error(task_err))
+        while len(self.huey):
+            self.execute_next()
+        self.assertEqual(state, [TypeError, TypeError])
+
+        # Likewise for a chord member, which reports an error.
+        self.huey.enqueue(chord([task_a.s(), task_b.s(1)], task_b.s()))
+        while len(self.huey):
+            self.execute_next()
+        error, value = state[-1]
+        self.assertTrue(isinstance(error, Error))
+        self.assertEqual(value, 1)
+
+        # Nothing uses the value, so the task succeeds.
+        task_a()
+        self.execute_next()
+        self.assertEqual(len(self.huey), 0)
+
     def test_store_result_error(self):
         # Storage failure does not cause a successful task to be retried.
         @self.huey.task(retries=1)
