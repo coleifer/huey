@@ -928,6 +928,54 @@ class TestQueue(BaseTestCase):
         self.assertIn('pickle', err.metadata['error'])
         self.assertEqual(state, [(None, TypeError)] * 2)
 
+    def test_unserializable_result_pipeline_and_chord(self):
+        # Even when results are not stored, the return value is serialized
+        # for an on_complete handler or a chord callback. A value that
+        # cannot be serialized must fail the task (with retries and the
+        # error handler) instead of escaping _execute().
+        self.huey.results = False
+        state = []
+
+        @self.huey.task(retries=1)
+        def task_a():
+            return (i for i in range(3))
+
+        @self.huey.task()
+        def task_b(value):
+            state.append(('b', value))
+
+        @self.huey.task()
+        def task_err(exc):
+            state.append(('err', type(exc).__name__))
+
+        self.huey.enqueue(task_a.s().then(task_b).error(task_err))
+        while len(self.huey):
+            self.execute_next()  # No exception escapes _execute().
+        # task_b never runs; the error handler fires for each attempt.
+        self.assertEqual(state, [('err', 'TypeError')] * 2)
+
+        # A chord member with an unserializable return value reports an
+        # Error to the callback instead of leaving the chord hanging.
+        @self.huey.task()
+        def member_ok():
+            return 1
+
+        @self.huey.task()
+        def agg(results):
+            state.append(results)
+
+        self.huey.enqueue(chord([task_a.s(), member_ok.s()], agg))
+        # task_a retries once, then both members report to the chord.
+        for _ in range(3):
+            self.execute_next()
+        self.assertEqual(len(self.huey), 1)  # Chord callback.
+        self.execute_next()
+        error, value = state[-1]
+        self.assertTrue(isinstance(error, Error))
+        self.assertIn('pickle', error.metadata['error'])
+        self.assertEqual(value, 1)
+        self.assertEqual(len(self.huey), 0)
+
     def test_store_result_error(self):
         # Storage failure does not cause a successful task to be retried.
         @self.huey.task(retries=1)

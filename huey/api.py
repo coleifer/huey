@@ -468,9 +468,18 @@ class Huey(object):
                 self._tasks_in_flight.discard(task)
                 duration = time.monotonic() - start
 
-            # Task fails if the return value cannot be serialized.
-            if store and (task_value is not None or self.store_none):
-                result = self.serializer.serialize(task_value)
+            # Task fails if the return value cannot be serialized. The
+            # value is also serialized when it is passed to an on_complete
+            # handler or stored for a chord callback, even when results
+            # are not stored, so validate it in those cases as well.
+            # Otherwise the failure escapes _execute() after the task has
+            # already succeeded, skipping retries, the error handler and
+            # the chord callback.
+            if task_value is not None or self.store_none:
+                if store:
+                    result = self.serializer.serialize(task_value)
+                elif task.on_complete or task.chord_config is not None:
+                    self.serializer.serialize(task_value)
         except TaskTimeout as exc:
             logger.warning('Task %s timed out after %ss.', task.id,
                            task.timeout)
