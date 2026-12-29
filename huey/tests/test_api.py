@@ -3,6 +3,7 @@ import datetime
 import inspect
 import pickle
 import time
+from unittest import mock
 
 from huey.api import ChordResult
 from huey.api import MemoryHuey
@@ -2862,6 +2863,46 @@ class TestRateLimit(BaseTestCase):
         rl.reset()
 
         rl.acquire()
+
+    def test_new_window(self):
+        rl = self.huey.rate_limit('test', limit=1, per=60)
+        def acquire(ts):
+            with mock.patch('time.time', return_value=ts):
+                rl.acquire()
+
+        def usage(ts):
+            with mock.patch('time.time', return_value=ts):
+                return rl.current_usage()
+
+        acquire(1000)
+        with self.assertRaises(RateLimitExceeded) as ctx:
+            acquire(1010)
+        self.assertEqual(ctx.exception.delay, 10)  # Windows at 960, 1020...
+        self.assertEqual(usage(1019), 2)
+        self.assertEqual(usage(1020), 0)
+
+        acquire(1020)
+        self.assertEqual(usage(1020), 1)
+        self.assertEqual(len(self.s._counters), 1)  # Old counter removed.
+
+        # Worker that read the clock before the window changed.
+        acquire(1019)
+        with self.assertRaises(RateLimitExceeded):
+            acquire(1021)
+
+    def test_new_window_race(self):
+        # Another worker acquires while the first is starting the window.
+        rl = self.huey.rate_limit('test', limit=1, per=60)
+        def race(*args, **kwargs):
+            data = get(*args, **kwargs)
+            with mock.patch.object(self.huey, 'get', get):
+                self.assertRaises(RateLimitExceeded, rl.acquire)
+            return data
+
+        get = self.huey.get
+        with mock.patch.object(self.huey, 'get', race):
+            rl.acquire()
+        self.assertEqual(rl.current_usage(), 2)
 
     def test_ctx_decorator(self):
         rl = self.huey.rate_limit('test', limit=2, per=60)

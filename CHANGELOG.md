@@ -8,6 +8,11 @@ Changelog
 * Failure to enqueue an `on_error` handler, e.g. when the exception cannot be
   pickled, no longer prevents the task from being retried or its chord from
   completing.
+* Fix `rate_limit()` allowing more than `limit` invocations when several workers
+  start a new window at once.
+* `RateLimit.current_usage()` returns 0 when there have been no invocations in
+  the current window. Previously it returned the count from the last window.
+* Fix `MemoryStorage.incr()` returning another thread's count.
 
 [View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
 

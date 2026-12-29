@@ -1130,36 +1130,44 @@ class RateLimit(object):
         self._limit = limit
         self._per = per
         self._retry = retry
-        self._counter_key = '%s.rl.%s' % (self._huey.name, self._name)
-        self._window_key = '%s.rl.%s.w' % (self._huey.name, self._name)
+        self._key = '%s.rl.%s' % (self._huey.name, self._name)
+        self._window_key = '%s.w' % self._key
 
     def _current_window(self, now):
-        return int(now) // self._per
+        # Timestamp of the start of the window.
+        return (int(now) // self._per) * self._per
 
-    def _time_until_reset(self, now):
-        window_end = (self._current_window(now) + 1) * self._per
-        return window_end - now
+    def _counter_key(self, window):
+        return '%s.%s' % (self._key, window)
+
+    def _last_window(self):
+        return self._huey.get(self._window_key, peek=True) or 0
 
     def reset(self):
+        key = self._counter_key(self._last_window())
+        self._huey.storage.delete_counter(key)
         self._huey.delete(self._window_key)
-        self._huey.storage.delete_counter(self._counter_key)
 
     def acquire(self):
         now = time.time()
         window = self._current_window(now)
 
-        stored = self._huey.get(self._window_key, peek=True)
-        if stored != window:
-            self._huey.storage.delete_counter(self._counter_key)
-            self._huey.put(self._window_key, window)
+        count = self._huey.storage.incr(self._counter_key(window))
+        if count == 1:
+            last = self._last_window()
+            if last < window:
+                self._huey.put(self._window_key, window)
+                self._huey.storage.delete_counter(self._counter_key(last))
 
-        count = self._huey.storage.incr(self._counter_key)
         if count > self._limit:
-            ttr = self._time_until_reset(now)
+            ttr = window + self._per - now
             raise RateLimitExceeded(self._name, ttr, retry=self._retry)
 
     def current_usage(self):
-        return self._huey.storage.incr(self._counter_key, 0)
+        window = self._current_window(time.time())
+        if window != self._last_window():
+            return 0
+        return self._huey.storage.incr(self._counter_key(window), 0)
 
     def __call__(self, fn):
         @wraps(fn)
