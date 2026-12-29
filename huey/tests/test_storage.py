@@ -719,6 +719,19 @@ class TestFileStorageMethods(StorageTests, BaseTestCase):
             if os.path.exists(path):
                 shutil.rmtree(path)
 
+    def test_readers_acquire_lock(self):
+        # Files may be removed at any time by a process holding the lock.
+        for fn in (lambda: self.s.peek_data('k'), self.s.enqueued_items,
+                   self.s.scheduled_items, self.s.result_items,
+                   self.s.flush_queue):
+            with self.s.lock:
+                t = threading.Thread(target=fn, daemon=True)
+                t.start()
+                t.join(0.02)
+                self.assertTrue(t.is_alive())
+            t.join(5)
+            self.assertFalse(t.is_alive())
+
     def test_float_priority(self):
         # Fractional priorities are truncated rather than raising.
         self.s.enqueue(b'low', priority=1.5)

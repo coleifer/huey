@@ -5,6 +5,8 @@ Changelog
 
 * Preserve microseconds when normalizing an `eta`, `expires` or `revoke_until`
   datetime. Previously a task could run up to a second early, #937.
+* Fix `FileStorage` reading and flushing data without holding the lock, which
+  could raise `FileNotFoundError` when another process removed the file, #938.
 
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 

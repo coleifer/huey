@@ -1442,9 +1442,18 @@ class FileStorage(BaseStorage):
             self.lock = FileLock(self.lock_file)
 
     def _flush_dir(self, path):
-        if os.path.exists(path):
-            shutil.rmtree(path)
-            os.makedirs(path)
+        with self.lock:
+            if os.path.exists(path):
+                shutil.rmtree(path)
+                os.makedirs(path)
+
+    def _read_dir(self, path, limit=None):
+        accum = []
+        with self.lock:
+            for filename in self._get_sorted_filenames(path)[:limit]:
+                with open(os.path.join(path, filename), 'rb') as fh:
+                    accum.append(fh.read())
+        return accum
 
     def enqueue(self, data, priority=None):
         priority = int(priority or 0)
@@ -1495,12 +1504,7 @@ class FileStorage(BaseStorage):
         return len(self._get_sorted_filenames(self.queue_path))
 
     def enqueued_items(self, limit=None):
-        filenames = self._get_sorted_filenames(self.queue_path)[:limit]
-        accum = []
-        for filename in filenames:
-            with open(os.path.join(self.queue_path, filename), 'rb') as fh:
-                accum.append(fh.read())
-        return accum
+        return self._read_dir(self.queue_path, limit)
 
     def flush_queue(self):
         self._flush_dir(self.queue_path)
@@ -1548,12 +1552,7 @@ class FileStorage(BaseStorage):
         return len(self._get_sorted_filenames(self.schedule_path))
 
     def scheduled_items(self, limit=None):
-        filenames = self._get_sorted_filenames(self.schedule_path)[:limit]
-        accum = []
-        for filename in filenames:
-            with open(os.path.join(self.schedule_path, filename), 'rb') as fh:
-                accum.append(fh.read())
-        return accum
+        return self._read_dir(self.schedule_path, limit)
 
     def flush_schedule(self):
         self._flush_dir(self.schedule_path)
@@ -1605,18 +1604,7 @@ class FileStorage(BaseStorage):
             return None, None
         return key, data[4 + key_len:]
 
-    def peek_data(self, key):
-        filename = self.path_for_key(key)
-        if not os.path.exists(filename):
-            return EmptyData
-
-        with open(filename, 'rb') as fh:
-            _, value = self._unpack_result(fh.read())
-
-        # If file is corrupt or has been tampered with, return EmptyData.
-        return value if value is not None else EmptyData
-
-    def pop_data(self, key):
+    def _read_data(self, key, remove=False):
         filename = self.path_for_key(key)
 
         with self.lock:
@@ -1626,10 +1614,17 @@ class FileStorage(BaseStorage):
             with open(filename, 'rb') as fh:
                 _, value = self._unpack_result(fh.read())
 
-            os.unlink(filename)
+            if remove:
+                os.unlink(filename)
 
         # If file is corrupt or has been tampered with, return EmptyData.
         return value if value is not None else EmptyData
+
+    def peek_data(self, key):
+        return self._read_data(key)
+
+    def pop_data(self, key):
+        return self._read_data(key, remove=True)
 
     def has_data_for_key(self, key):
         return os.path.exists(self.path_for_key(key))
@@ -1671,11 +1666,12 @@ class FileStorage(BaseStorage):
 
     def result_items(self):
         accum = {}
-        for path in self._result_files():
-            with open(path, 'rb') as fh:
-                key, value = self._unpack_result(fh.read())
-            if key is not None:
-                accum[key.decode('utf8')] = value
+        with self.lock:
+            for path in self._result_files():
+                with open(path, 'rb') as fh:
+                    key, value = self._unpack_result(fh.read())
+                if key is not None:
+                    accum[key.decode('utf8')] = value
         return accum
 
     def flush_results(self):
