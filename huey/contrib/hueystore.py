@@ -3,10 +3,9 @@ import calendar
 try:
     from redis import ConnectionPool
     from redis import Redis
-    from redis.exceptions import ConnectionError
     from redis.exceptions import TimeoutError
 except ImportError:
-    ConnectionPool = Redis = ConnectionError = TimeoutError = None
+    ConnectionPool = Redis = TimeoutError = None
 
 from huey.api import Huey
 from huey.constants import EmptyData
@@ -151,7 +150,7 @@ class HueyStoreStorage(BaseStorage):
         timeout = ttl_to_ms(timeout)
         try:
             return self.cmd('WAIT', self.name, key, timeout) != 0
-        except (ConnectionError, TimeoutError):
+        except TimeoutError:
             return False
 
     def has_data_for_key(self, key):

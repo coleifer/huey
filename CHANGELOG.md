@@ -18,6 +18,8 @@ Changelog
 * Check worker health at least once per second when `--max-tasks` is used.
   Previously a worker that reached the limit could take 10 seconds to be
   replaced.
+* A connection error while waiting on a result with hueystore propagates instead
+  of raising `ResultTimeout`.
 
 [View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
 

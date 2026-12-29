@@ -877,6 +877,17 @@ def hueystore_running():
     except Exception:
         return False
 
+@unittest.skipIf(Redis is None, 'requires redis python module')
+class TestHueyStoreStorageOffline(BaseTestCase):
+    def get_huey(self):
+        return HueyStoreHuey(utc=False)
+
+    def test_wait_result_error_handling(self):
+        # Connection errors propagate, rather than look like a timeout.
+        exc = RedisConnectionError('cannot connect')
+        with mock.patch.object(self.s, 'cmd', side_effect=exc):
+            self.assertRaises(RedisConnectionError, self.s.wait_result, 'k1')
+
 @unittest.skipIf(not hueystore_running(), 'hueystore server not running')
 class TestHueyStoreStorage(StorageTests, BaseTestCase):
     supports_ttl = True
