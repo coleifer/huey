@@ -13,6 +13,8 @@ Changelog
 * `RateLimit.current_usage()` returns 0 when there have been no invocations in
   the current window. Previously it returned the count from the last window.
 * Fix `MemoryStorage.incr()` returning another thread's count.
+* `ResultGroup.as_completed()` sleeps once per pass over the pending results,
+  rather than once per result, which was very slow for large groups.
 
 [View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
 

@@ -1794,6 +1794,24 @@ class TestGroupPrimitive(BaseTestCase):
         self.assertEqual(self.execute_next(), ('p', ['a', 'b'], 's'))
         self.assertEqual(r(), ('p', ['a', 'b'], 's'))
 
+    def test_as_completed(self):
+        @self.huey.task()
+        def task_a(n):
+            return n
+
+        # Higher priority runs first, so tasks finish in reverse order.
+        rg = self.huey.enqueue(group([task_a.s(i, priority=i)
+                                      for i in range(4)]))
+        delays = []
+        def sleep(delay):
+            delays.append(delay)
+            self.execute_next()
+
+        with mock.patch('time.sleep', side_effect=sleep):
+            results = list(rg.as_completed(max_delay=0.11))
+        self.assertEqual(results, [3, 2, 1, 0])
+        self.assertEqual(delays, [0.1, 0.11, 0.11, 0.11])
+
     def test_group_error_handler(self):
         error_state = []
 
