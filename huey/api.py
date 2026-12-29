@@ -548,7 +548,12 @@ class Huey(object):
                 # Copy, as on_error is shared across retries.
                 handler = copy.copy(task.on_error)
                 handler.extend_data(exception)
-                self.enqueue(handler)
+                try:
+                    self.enqueue(handler)
+                except Exception:
+                    # The exception may not be serializable.
+                    logger.exception('Unable to enqueue error handler for '
+                                     'task %s.', task.id)
             if final:
                 self._abort_chord_member(task, error)
             else:

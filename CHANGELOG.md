@@ -5,6 +5,9 @@ Changelog
 
 * `Result.reschedule()` no longer revokes the original task when given an
   invalid `eta` or `delay`, fixes #936.
+* Failure to enqueue an `on_error` handler, e.g. when the exception cannot be
+  pickled, no longer prevents the task from being retried or its chord from
+  completing.
 
 [View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
 

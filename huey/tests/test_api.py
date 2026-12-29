@@ -2164,6 +2164,20 @@ class TestChordPrimitive(BaseTestCase):
         self.assertEqual(self.execute_next(), -1)  # chord cb (err).
         self.assertEqual(r(), -1)
 
+    def test_chord_error_cb_unserializable(self):
+        @self.huey.task()
+        def fail():
+            raise TestError(lambda: None)
+
+        @self.huey.task()
+        def noop(arg): return arg
+
+        self.huey.enqueue(chord([fail.s().error(noop)], noop))
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(len(self.huey), 1)  # chord cb.
+        error, = self.execute_next()
+        self.assertTrue(isinstance(error, Error))
+
     def test_chord_total_failure(self):
         prod, agg = self.funcs()
         c = chord([agg.s([None]), agg.s([None])], prod)
@@ -2657,6 +2671,25 @@ class TestTaskChaining(BaseTestCase):
         # The handler ran once per failed attempt, each with a single exception.
         self.assertEqual(state, ['TestError(boom)', 'TestError(boom)'])
         self.assertEqual(len(self.huey), 0)
+
+    def test_error_callback_unserializable(self):
+        # Failing to enqueue the on_error handler does not prevent the retry.
+        state = []
+        @self.huey.task(retries=1)
+        def task_a():
+            state.append(1)
+            if len(state) == 1:
+                raise TestError(lambda: None)
+            return 'ok'
+
+        @self.huey.task()
+        def task_e(err): pass
+
+        r = self.huey.enqueue(task_a.s().error(task_e))
+        self.assertTrue(self.execute_next() is None)
+        self.assertEqual(len(self.huey), 1)  # Retry.
+        self.assertEqual(self.execute_next(), 'ok')
+        self.assertEqual(r(), 'ok')
 
     def test_pipeline_error_midway(self):
         @self.huey.task()
