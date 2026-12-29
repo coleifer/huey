@@ -2238,6 +2238,47 @@ Serializer
         :param bytes data: serialized data.
         :returns: the deserialized object.
 
+    .. py:attribute:: exceptions
+        :value: True
+
+        Set to ``False`` if the format cannot represent arbitrary exceptions.
+        ``on_error`` handlers then receive a :py:class:`TaskException`.
+
+
+.. py:class:: JSONSerializer(compression=False, compression_level=6, use_zlib=False)
+
+    Store tasks and results as JSON. Unlike ``pickle``, reading a message cannot
+    execute arbitrary code.
+
+    .. code-block:: python
+
+        from huey import RedisHuey
+        from huey.serializer import JSONSerializer
+
+        huey = RedisHuey('my-app', serializer=JSONSerializer())
+
+    Task arguments and return values may contain JSON types, ``datetime`` and
+    ``timedelta``. Calling a task with anything else raises a ``TypeError``. A
+    task that returns anything else fails.
+
+    * Tuples are read back as lists, and dictionary keys as strings.
+    * ``on_error`` handlers receive a :py:class:`TaskException` instead of the
+      original exception. Its ``metadata`` contains the ``error``,
+      ``traceback`` and ``task_id``.
+    * Data written by another serializer cannot be read. Before switching, let
+      the consumer finish all pending and scheduled tasks, stop it, and call
+      :py:meth:`Huey.flush`.
+
+    Anyone who can write to the storage can still enqueue your tasks. Use
+    :py:class:`SignedJSONSerializer` to prevent this.
+
+    Tasks can be enqueued by other languages. Only the ``name`` is required:
+
+    .. code-block:: json
+
+        {"__huey__": "message",
+         "value": {"name": "my_app.tasks.add", "args": [1, 2]}}
+
 
 .. py:class:: SignedSerializer(secret, salt='huey', **kwargs)
 
@@ -2269,6 +2310,12 @@ Serializer
 
     Both the application and the consumer must use the same ``secret`` and
     ``salt``.
+
+
+.. py:class:: SignedJSONSerializer(secret, salt='huey', **kwargs)
+
+    A :py:class:`JSONSerializer` that signs messages. Parameters are the same as
+    :py:class:`SignedSerializer`.
 
 .. _exceptions:
 

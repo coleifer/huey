@@ -552,6 +552,8 @@ class Huey(object):
             if surface and task.on_error:
                 # Copy, as on_error is shared across retries.
                 handler = copy.copy(task.on_error)
+                if not self.serializer.exceptions:
+                    exception = TaskException(error.metadata)
                 handler.extend_data(exception)
                 try:
                     self.enqueue(handler)

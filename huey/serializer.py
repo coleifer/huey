@@ -1,11 +1,17 @@
+import datetime
 import gzip
 import hashlib
 import hmac
+import json
 import logging
 import pickle
 import zlib
 
 from huey.exceptions import ConfigurationError
+from huey.exceptions import TaskException
+from huey.registry import Message
+from huey.utils import Error
+from huey.utils import SKIPPED
 from huey.utils import encode
 
 
@@ -17,6 +23,8 @@ def is_compressed(data):
 
 
 class Serializer(object):
+    exceptions = True  # Can exceptions be serialized?
+
     def __init__(self, compression=False, compression_level=6, use_zlib=False,
                  pickle_protocol=pickle.HIGHEST_PROTOCOL):
         self.comp = compression
@@ -49,6 +57,61 @@ class Serializer(object):
             else:
                 data = gzip.decompress(data)
         return self._deserialize(data)
+
+
+class JSONSerializer(Serializer):
+    """
+    Supports JSON types, datetime and timedelta. Anything else is a TypeError.
+    Types JSON cannot represent are stored as {"__huey__": kind, "value": ...}.
+    """
+    exceptions = False  # Error handlers receive a TaskException.
+    tag = '__huey__'
+    decoders = {
+        'datetime': datetime.datetime.fromisoformat,
+        'dict': dict,
+        'error': Error,
+        'exception': TaskException,
+        'message': lambda m: Message(**dict(m, args=tuple(m.get('args', ())))),
+        'skipped': lambda _: SKIPPED,
+        'timedelta': lambda n: datetime.timedelta(seconds=n)}
+
+    def _serialize(self, data):
+        return json.dumps(self._encode(data)).encode('utf8')
+
+    def _deserialize(self, data):
+        return json.loads(data, object_hook=self._decode)
+
+    def _encode(self, obj):
+        if isinstance(obj, Message):
+            fields = {k: self._encode(v) for k, v in zip(obj._fields, obj)
+                      if v is not None}
+            return self._tagged('message', fields)
+        elif isinstance(obj, Error):
+            return self._tagged('error', self._encode(obj.metadata))
+        elif isinstance(obj, TaskException):
+            return self._tagged('exception', self._encode(obj.metadata))
+        elif isinstance(obj, datetime.datetime):
+            return self._tagged('datetime', obj.isoformat())
+        elif isinstance(obj, datetime.timedelta):
+            return self._tagged('timedelta', obj.total_seconds())
+        elif obj is SKIPPED:
+            return self._tagged('skipped', None)
+        elif isinstance(obj, (list, tuple)):
+            return [self._encode(item) for item in obj]
+        elif isinstance(obj, dict):
+            accum = {k: self._encode(v) for k, v in obj.items()}
+            if self.tag in accum:
+                return self._tagged('dict', list(accum.items()))
+            return accum
+        return obj
+
+    def _tagged(self, kind, value):
+        return {self.tag: kind, 'value': value}
+
+    def _decode(self, obj):
+        if self.tag in obj:
+            return self.decoders[obj[self.tag]](obj['value'])
+        return obj
 
 
 def constant_time_compare(s1, s2):
@@ -89,3 +152,7 @@ class SignedSerializer(Serializer):
 
     def _deserialize(self, data):
         return super(SignedSerializer, self)._deserialize(self._unsign(data))
+
+
+class SignedJSONSerializer(SignedSerializer, JSONSerializer):
+    pass

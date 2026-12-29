@@ -23,6 +23,8 @@ Changelog
 * A task whose return value cannot be serialized is treated as failed, so the
   error is stored and the task is retried if it has retries. Previously the error
   was only logged, and anything waiting on the result would block.
+* Add `JSONSerializer` and `SignedJSONSerializer`, which store tasks and results
+  as JSON instead of using pickle.
 
 [View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
 
