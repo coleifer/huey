@@ -4,6 +4,7 @@ import inspect
 import itertools
 import logging
 import re
+import threading
 import time
 import traceback
 import uuid
@@ -1098,6 +1099,10 @@ class TaskLock(object):
         self._ttl = ttl
         self._key = '%s.lock.%s' % (self._huey.name, self._name)
         self._huey._locks.add(self._key)
+        # Tokens for locks acquired by this thread. A lock instance may be
+        # shared by concurrent invocations (decorator form), so the token
+        # cannot be a plain attribute.
+        self._local = threading.local()
 
     def is_locked(self):
         return self._huey.storage.has_data_for_key(self._key)
@@ -1115,11 +1120,25 @@ class TaskLock(object):
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
-        self._huey.delete(self._key)
+        tokens = getattr(self._local, 'tokens', None)
+        if not tokens:
+            return
+        token = tokens.pop()
+        # Only release the lock if we still own it. With a ttl the lock may
+        # have expired and been acquired by someone else in the meantime,
+        # and deleting it would let a third invocation run concurrently
+        # with that owner.
+        if self._huey.get(self._key, peek=True) == token:
+            self._huey.delete(self._key)
 
     def acquire(self):
-        if not self._huey.put_if_empty(self._key, '1', self._ttl):
+        token = str(uuid.uuid4())
+        if not self._huey.put_if_empty(self._key, token, self._ttl):
             raise TaskLockedException('unable to acquire lock %s' % self._name)
+        tokens = getattr(self._local, 'tokens', None)
+        if tokens is None:
+            tokens = self._local.tokens = []
+        tokens.append(token)
         return True
 
     def clear(self):

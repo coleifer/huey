@@ -2877,6 +2877,18 @@ class TestTaskLocking(BaseTestCase):
         # lock is released.
         self.assertEqual(self.execute_next(), 6)
 
+    def test_expired_lock_release_does_not_clear_new_owner(self):
+        # Simulate a ttl lock expiring while its owner is still running,
+        # after which another invocation acquires the same lock. The first
+        # owner finishing must not release the second owner's lock.
+        first = self.huey.lock_task('lock_ttl', ttl=1)
+        first.acquire()
+        self.huey.delete(first._key)  # The ttl expires.
+        with self.huey.lock_task('lock_ttl', ttl=60):
+            first.__exit__(None, None, None)
+            self.assertTrue(self.huey.is_locked('lock_ttl'))
+        self.assertFalse(self.huey.is_locked('lock_ttl'))
+
 
 class TestRateLimit(BaseTestCase):
     def test_rate_limit(self):
