@@ -3,30 +3,29 @@ Changelog
 
 ## Master
 
+[View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
+
+## 3.6.0
+
+* Add `JSONSerializer` and `SignedJSONSerializer`, which store tasks and
+  results as JSON instead of using pickle.
 * `Result.reschedule()` no longer revokes the original task when given an
   invalid `eta` or `delay`, fixes #936.
 * Failure to enqueue an `on_error` handler, e.g. when the exception cannot be
   pickled, no longer prevents the task from being retried or its chord from
   completing.
-* Fix `rate_limit()` allowing more than `limit` invocations when several workers
-  start a new window at once.
+* Fix `rate_limit()` allowing more than `limit` invocations when several
+  workers start a new window at once.
 * `RateLimit.current_usage()` returns 0 when there have been no invocations in
-  the current window. Previously it returned the count from the last window.
-* Fix `MemoryStorage.incr()` returning another thread's count.
+  the current window, previously it returned the count from the last window.
 * `ResultGroup.as_completed()` sleeps once per pass over the pending results,
   rather than once per result, which was very slow for large groups.
 * Check worker health at least once per second when `--max-tasks` is used.
-  Previously a worker that reached the limit could take 10 seconds to be
-  replaced.
-* A connection error while waiting on a result with hueystore propagates instead
-  of raising `ResultTimeout`.
 * A task whose return value cannot be serialized is treated as failed, so the
-  error is stored and the task is retried if it has retries. Previously the error
-  was only logged, and anything waiting on the result would block.
-* Add `JSONSerializer` and `SignedJSONSerializer`, which store tasks and results
-  as JSON instead of using pickle.
+  error is stored and the task is retried if it has retries. Previously the
+  error was only logged, and anything waiting on the result would block.
 
-[View commits](https://github.com/coleifer/huey/compare/3.5.6...master)
+[View commits](https://github.com/coleifer/huey/compare/3.5.6...3.6.0)
 
 ## 3.5.6
 
