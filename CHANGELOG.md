@@ -3,6 +3,9 @@ Changelog
 
 ## Master
 
+* Preserve microseconds when normalizing an `eta`, `expires` or `revoke_until`
+  datetime. Previously a task could run up to a second early, #937.
+
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 
 ## 3.6.0
