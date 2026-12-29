@@ -223,6 +223,15 @@ class TestConsumerConfig(BaseTestCase):
         self.assertEqual(consumer.scheduler_interval, 30)
         self.assertFalse(consumer._health_check)
 
+    def test_max_tasks_health_check_interval(self):
+        def assertInterval(expected, **kwargs):
+            consumer = self.huey.create_consumer(**kwargs)
+            self.assertEqual(consumer._health_check_interval, expected)
+
+        assertInterval(10)
+        assertInterval(1, max_tasks=5)
+        assertInterval(0.5, max_tasks=5, health_check_interval=0.5)
+
     @unittest.skipIf(sys.platform == 'win32', 'requires fork()')
     def test_process_environment_uses_fork(self):
         # The worker/scheduler runnables cannot be pickled, so the process

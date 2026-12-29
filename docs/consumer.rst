@@ -135,7 +135,8 @@ Options for the consumer
 ``-M``, ``--max-tasks``
     Restart a worker after it has executed the given number of tasks. This
     option requires that the worker health check be enabled. If it is not, an
-    error will be raised.
+    error will be raised. The health check runs at least once per second when
+    this option is used, so that workers are replaced promptly.
 
 ``-t``, ``--shutdown-timeout``
     Seconds to wait for workers to finish their current task during a graceful

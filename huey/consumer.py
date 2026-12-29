@@ -434,6 +434,9 @@ class Consumer(object):
         self._stop_flag_timeout = 0.1
         self._health_check = check_worker_health
         self._health_check_interval = float(health_check_interval)
+        if max_tasks:
+            # The health check is what replaces workers that hit max_tasks.
+            self._health_check_interval = min(self._health_check_interval, 1)
 
         # Signal -> (restart, graceful).
         self._graceful_sig, self._interrupt_sig = (
