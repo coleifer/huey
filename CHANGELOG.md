@@ -11,6 +11,9 @@ Changelog
   for the next task in its pipeline or its chord is treated as failed, #940.
 * Fix `lock_task()` with a `ttl` releasing a lock held by another task, if the
   `ttl` expired while the task was running, #941.
+* Add leases and a dead-letter queue to the redis storages, using the same APIs
+  as hueystore. Specify `acks=True` to enable. A task whose worker dies is
+  moved to the dead-letter queue instead of being lost. Requires Redis 5.0.
 
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 

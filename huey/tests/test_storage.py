@@ -38,6 +38,7 @@ from huey.exceptions import ConfigurationError
 from huey.storage import FileStorage
 from huey.tests.base import BaseTestCase
 from huey.tests.base import CI
+from huey.tests.base import SLOW_TESTS
 from huey.tests.base import slow_test
 
 
@@ -261,6 +262,128 @@ class StorageTests(object):
             task_a.revoke()
             self.assertTrue(task_a.is_revoked())
             self.assertTrue(task_a.restore())
+
+
+class AckTests(object):
+    def setUp(self):
+        super(AckTests, self).setUp()
+        self.s.flush_all()
+
+    def tearDown(self):
+        super(AckTests, self).tearDown()
+        self.s.flush_all()
+
+    def short_lease(self):
+        return self.get_huey(lease_timeout=0.05).storage
+
+    def expire_leases(self):
+        time.sleep(0.06)
+
+    def test_reserve_ack(self):
+        self.s.enqueue(b't1')
+        data, receipt = self.s.reserve()
+        self.assertEqual(data, b't1')
+        self.assertTrue(receipt is not None)
+        self.assertEqual(self.s.queue_size(), 0)
+        self.assertTrue(self.s.ack(receipt))
+        self.assertFalse(self.s.ack(receipt))
+
+    def test_reserve_empty(self):
+        self.s.read_timeout = 0.01
+        self.assertEqual(self.s.reserve(), (None, None))
+
+    def test_acks_off(self):
+        self.s.acks = False
+        self.s.enqueue(b't1')
+        self.assertEqual(self.s.reserve(), (b't1', None))
+
+    def test_expired_lease_dlq(self):
+        s = self.short_lease()
+        s.enqueue(b't1')
+        data, receipt = s.reserve()
+        self.expire_leases()
+        self.assertEqual(self.s.dlq_size(), 1)
+        self.assertTrue(s.ack(receipt))
+        self.assertEqual(self.s.dlq_size(), 0)
+
+    def test_interrupted_task_no_ack(self):
+        @self.huey.task()
+        def fails():
+            raise KeyboardInterrupt
+        fails()
+        task = self.huey.dequeue()
+        self.assertTrue(task.receipt is not None)
+        self.huey.execute(task)
+        self.assertIsNone(task.receipt)
+
+    def test_dlq(self):
+        s = self.short_lease()
+        for data in (b't1', b't2', b't3'):
+            s.enqueue(data)
+        r1, r2, r3 = [s.reserve()[1] for _ in range(3)]
+
+        self.expire_leases()
+        self.assertEqual(self.s.dlq_size(), 3)
+        self.assertEqual(self.s.dlq_items(), [b't1', b't2', b't3'])
+        self.assertEqual(self.s.dlq_items(2), [b't1', b't2'])
+
+        self.assertEqual(self.s.dlq_requeue(2), 2)
+        self.assertEqual(self.s.queue_size(), 2)
+        self.assertEqual(self.s.dlq_items(), [b't3'])
+        self.assertFalse(self.s.ack(r1))  # Requeued, no longer ours.
+        for expected in (b't1', b't2'):
+            data, receipt = self.s.reserve()
+            self.assertEqual(data, expected)
+            self.assertTrue(self.s.ack(receipt))
+
+        self.assertTrue(self.s.ack(r3))
+        self.assertEqual(self.s.dlq_items(), [])
+        self.assertEqual(self.s.dlq_requeue(), 0)
+        self.assertEqual(self.s.queue_size(), 0)
+
+    def test_dlq_priority(self):
+        if not self.s.priority:
+            self.skipTest('priority support required')
+
+        s = self.short_lease()
+        s.enqueue(b't1')
+        s.enqueue(b't2', 10)
+        s.enqueue(b't3', 10)
+        for _ in range(3):
+            s.reserve()
+
+        self.expire_leases()
+        self.assertEqual(self.s.dlq_items(), [b't2', b't3', b't1'])
+        self.assertEqual(self.s.dlq_requeue(), 3)
+        self.s.enqueue(b't4', 5)  # Requeued tasks keep their priority.
+        self.assertEqual([self.s.reserve()[0] for _ in range(4)],
+                         [b't2', b't3', b't4', b't1'])
+
+    def test_flush_dlq(self):
+        s = self.short_lease()
+        s.enqueue(b't1')
+        s.enqueue(b't2')
+        _, r1 = s.reserve()
+        self.expire_leases()
+        _, r2 = self.s.reserve()  # Outstanding lease is not affected.
+        self.assertEqual(self.s.dlq_size(), 1)
+        self.s.flush_dlq()
+        self.assertEqual(self.s.dlq_size(), 0)
+        self.assertFalse(self.s.ack(r1))
+        self.assertTrue(self.s.ack(r2))
+
+    def test_touch(self):
+        s = self.short_lease()
+        s.enqueue(b't1')
+        d, r = s.reserve()
+        self.assertTrue(s.touch(r, 60))
+
+        self.expire_leases()
+        self.assertEqual(s.dlq_size(), 0)
+        self.assertTrue(s.touch(r))
+        self.assertTrue(s.ack(r))
+
+        self.assertFalse(s.touch(9999))
 
 
 class TestMemoryStorage(StorageTests, BaseTestCase):
@@ -495,6 +618,104 @@ class TestPriorityRedisStorage(TestRedisStorage):
 class TestPriorityRedisStorageNotBlocking(TestRedisStorage):
     def get_huey(self):
         return PriorityRedisHuey(utc=False, blocking=False)
+
+
+@unittest.skipIf(REDIS_VERSION < 5, 'Requires Redis >= 5.0')
+class TestRedisStorageAcks(AckTests, BaseTestCase):
+    huey_class = RedisHuey
+
+    def get_huey(self, **kwargs):
+        return self.huey_class(utc=False, acks=True, **kwargs)
+
+    def test_reserve_wakes_each_worker(self):
+        # The wake key has a single member, so each reserve must pass it on.
+        results = Queue()
+        def reserve():
+            s = self.get_huey(read_timeout=10).storage
+            data = None
+            while data is None:  # Another worker may have beaten us to it.
+                data, _ = s.reserve()
+            results.put(data)
+        threads = [threading.Thread(target=reserve) for _ in range(4)]
+        for t in threads: t.start()
+        while self.s.conn.info('clients')['blocked_clients'] < 4:
+            time.sleep(0.01)
+
+        start = time.monotonic()
+        for i in range(4):
+            self.s.enqueue(b't%d' % i)
+        for t in threads: t.join()
+        self.assertTrue(time.monotonic() - start < 5)
+        self.assertEqual(sorted(results.get() for _ in threads),
+                         [b't0', b't1', b't2', b't3'])
+
+    def test_reserve_enqueued_without_acks(self):
+        # Producer does not set the wake key, tasks are found by polling.
+        self.huey_class(utc=False).storage.enqueue(b't1')
+        self.assertEqual(self.s.reserve()[0], b't1')
+
+    def test_lease_timeout_none(self):
+        # Hueystore configs pass None for the default.
+        s = self.get_huey(lease_timeout=None).storage
+        s.enqueue(b't1')
+        data, receipt = s.reserve()
+        self.assertEqual(data, b't1')
+        self.assertTrue(s.touch(receipt))
+        self.assertTrue(s.ack(receipt))
+
+    def test_reserve_retried(self):
+        # The client may resend the script if the connection drops before it
+        # reads the reply. This must not take a second task.
+        self.s.enqueue(b't1')
+        self.s.enqueue(b't2')
+        with mock.patch('huey.storage.uuid.uuid4') as uuid4:
+            uuid4.return_value.hex = 'r1'
+            self.assertEqual(self.s.reserve(), (b't1', 'r1'))
+            self.assertEqual(self.s.reserve(), (b't1', 'r1'))
+        self.assertEqual(self.s.queue_size(), 1)
+
+    def test_no_keys_left(self):
+        s = self.short_lease()
+        for i in range(3):
+            s.enqueue(b't%d' % i)
+        s.ack(s.reserve()[1])
+        s.reserve()
+        self.expire_leases()
+        s.dlq_requeue()
+        for i in range(2):
+            s.ack(s.reserve()[1])
+        self.assertEqual(self.s.conn.exists(*self.s.lease_keys), 0)
+
+    def test_consumer_integration(self):
+        @self.huey.task(retries=1)
+        def task_a(n):
+            if n < 0:
+                raise ValueError(n)
+            return n + 1
+
+        with self.consumer_context():
+            r1, r2 = task_a(1), task_a(-1)
+            self.assertEqual(r1.get(blocking=True, timeout=5), 2)
+            self.trap_exception(lambda: r2.get(blocking=True, timeout=5))
+
+        self.assertEqual(self.s.conn.hlen(self.s.lease_item_key), 0)
+        self.assertEqual(self.s.dlq_size(), 0)
+
+
+class TestPriorityRedisStorageAcks(TestRedisStorageAcks):
+    huey_class = PriorityRedisHuey
+
+
+class TestRedisExpireStorageAcks(TestRedisStorageAcks):
+    huey_class = RedisExpireHuey
+
+
+class TestRedisStorageAcksNotBlocking(TestRedisStorageAcks):
+    test_reserve_wakes_each_worker = None
+
+    def get_huey(self, **kwargs):
+        kwargs['blocking'] = False
+        return super(TestRedisStorageAcksNotBlocking, self).get_huey(**kwargs)
 
 
 @unittest.skipIf(Redis is None, 'requires redis python module')
@@ -882,7 +1103,6 @@ class TestValkeyGlideStorage(StorageTests, BaseTestCase):
 
 
 from huey.contrib.hueystore import HueyStoreHuey
-from huey.contrib.hueystore import HueyStoreStorage
 
 def hueystore_running():
     try:
@@ -909,95 +1129,11 @@ class TestHueyStoreStorage(StorageTests, BaseTestCase):
         return HueyStoreHuey(utc=False)
 
 @unittest.skipIf(not hueystore_running(), 'hueystore server not running')
-class TestHueyStoreStorageAcks(BaseTestCase):
-    def setUp(self):
-        super(TestHueyStoreStorageAcks, self).setUp()
-        self.s.flush_all()
+class TestHueyStoreStorageAcks(AckTests, BaseTestCase):
+    def get_huey(self, **kwargs):
+        return HueyStoreHuey(utc=False, acks=True, **kwargs)
 
-    def get_huey(self):
-        return HueyStoreHuey(utc=False, acks=True)
-
-    def short_lease(self):
-        return HueyStoreStorage(name=self.s.name, acks=True,
-                                lease_timeout=0.05)
-
-    def test_reserve_ack(self):
-        self.s.enqueue(b't1')
-        data, receipt = self.s.reserve()
-        self.assertEqual(data, b't1')
-        self.assertTrue(receipt is not None)
-        self.assertEqual(self.s.queue_size(), 0)
-        self.assertTrue(self.s.ack(receipt))
-        self.assertFalse(self.s.ack(receipt))
-
-    def test_reserve_empty(self):
-        self.s.read_timeout = 0.01
-        self.assertEqual(self.s.reserve(), (None, None))
-
-    def test_acks_off(self):
-        self.s.acks = False
-        self.s.enqueue(b't1')
-        self.assertEqual(self.s.reserve(), (b't1', None))
-
-    @slow_test()
-    def test_expired_lease_dlq(self):
-        s = self.short_lease()
-        s.enqueue(b't1')
-        data, receipt = s.reserve()
+    def expire_leases(self):
+        if not SLOW_TESTS:
+            self.skipTest('skipping slow test')
         time.sleep(1.2)  # Sweep runs 1/s.
-        self.assertEqual(self.s.dlq_size(), 1)
-        self.assertTrue(s.ack(receipt))
-        self.assertEqual(self.s.dlq_size(), 0)
-
-    def test_interrupted_task_no_ack(self):
-        @self.huey.task()
-        def fails():
-            raise KeyboardInterrupt
-        fails()
-        task = self.huey.dequeue()
-        self.assertTrue(task.receipt is not None)
-        self.huey.execute(task)
-        self.assertIsNone(task.receipt)
-
-    @slow_test()
-    def test_dlq(self):
-        s = self.short_lease()
-        s.enqueue(b't1')
-        s.enqueue(b't2', 10)
-        s.enqueue(b't3', 10)
-        d1, r1 = s.reserve()
-        d2, r2 = s.reserve()
-        d3, r3 = s.reserve()
-
-        time.sleep(1.2)
-        self.assertEqual(self.s.dlq_size(), 3)
-        items = self.s.dlq_items()
-        self.assertEqual(items, [b't2', b't3', b't1'])
-
-        self.assertEqual(self.s.dlq_requeue(2), 2)
-        self.assertEqual(self.s.queue_size(), 2)
-        d1, r1 = s.reserve()
-        self.assertEqual(d1, b't2')
-        self.assertTrue(self.s.ack(r1))
-        d2, r2 = s.reserve()
-        self.assertEqual(d2, b't3')
-        self.assertTrue(self.s.ack(r2))
-        self.assertFalse(self.s.ack(r2))  # 2nd ack reports False.
-
-        self.assertTrue(self.s.ack(r3))
-        self.assertEqual(self.s.dlq_items(), [])
-        self.assertEqual(self.s.queue_size(), 0)
-
-    @slow_test()
-    def test_touch(self):
-        s = self.short_lease()
-        s.enqueue(b't1')
-        d, r = s.reserve()
-        self.assertTrue(s.touch(r, 60))
-
-        time.sleep(1.2)
-        self.assertEqual(s.dlq_size(), 0)
-        self.assertTrue(s.touch(r))
-        self.assertTrue(s.ack(r))
-
-        self.assertFalse(s.touch(9999))

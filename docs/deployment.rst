@@ -60,9 +60,10 @@ Kubernetes   30s      ``terminationGracePeriodSeconds``
 Increase the deadline, and the timeout with it, if you have long-running tasks.
 
 * A graceful shutdown protects *running* tasks. A task interrupted by ``SIGKILL``
-  (or a power loss) is lost. Register a ``SIGNAL_INTERRUPTED`` handler to
-  re-enqueue interrupted tasks (:ref:`recipe-interrupted-tasks`). As with any
-  queue, design tasks to be idempotent wherever possible.
+  (or a power loss) is lost, unless you use :ref:`acks=True <acks>`. Otherwise
+  register a ``SIGNAL_INTERRUPTED`` handler to re-enqueue interrupted tasks
+  (:ref:`recipe-interrupted-tasks`). As with any queue, design tasks to be
+  idempotent wherever possible.
 * Do not wrap the consumer in a shell script. The supervisor must signal the
   Python process directly, as an intermediate shell will interfere with
   signal delivery.
@@ -253,8 +254,9 @@ Production checklist
   ``SIGINT``.
 * Set ``--shutdown-timeout`` to a few seconds shorter than the process
   supervisor's kill timeout (:ref:`deployment-signals`).
-* A ``SIGNAL_INTERRUPTED`` handler re-enqueues tasks interrupted mid-flight,
-  see :ref:`recipe-interrupted-tasks`.
+* Tasks interrupted mid-flight are recovered, either by a
+  ``SIGNAL_INTERRUPTED`` handler (:ref:`recipe-interrupted-tasks`) or by using
+  ``acks=True`` and monitoring the dead-letter queue (:ref:`acks`).
 * Exactly one consumer enqueues periodic tasks and all others run with ``-n``.
 * The consumer is run directly, with no shell-script wrappers.
 * Result data is read (or expired) so the result store does not grow without

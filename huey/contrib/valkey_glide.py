@@ -10,6 +10,7 @@ from glide_sync import Transaction
 from huey.api import RedisHuey
 from huey.constants import EmptyData
 from huey.exceptions import ConfigurationError
+from huey.storage import BaseStorage
 from huey.storage import RedisStorage
 from huey.storage import SCHEDULE_POP_LUA
 
@@ -122,6 +123,8 @@ class ValkeyGlideStorage(RedisStorage):
 
     def flush_counters(self):
         self.conn.delete([self.counter_key])
+
+    flush_all = BaseStorage.flush_all  # Leases are not supported.
 
 
 class ValkeyGlideHuey(RedisHuey):

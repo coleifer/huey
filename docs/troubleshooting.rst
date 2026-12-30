@@ -268,4 +268,5 @@ Redis socket timeout shorter than the blocking read timeout
     timeout (default 1 second). If it is shorter, every blocking dequeue times
     out client-side and reconnects, with nothing logged, and an item the
     server pops at that moment is written to the closed connection and lost.
+    With :ref:`acks=True <acks>` the item is dead-lettered instead.
     See :ref:`recipe-redis-sentinel` for a working configuration.

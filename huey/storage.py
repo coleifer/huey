@@ -13,6 +13,7 @@ except ImportError:
 import struct
 import threading
 import time
+import uuid
 
 try:
     import cysqlite
@@ -464,9 +465,7 @@ class MemoryStorage(BaseStorage):
         self._counters = {}
 
 
-# A custom lua script to pass to redis that will read tasks from the schedule
-# and atomically pop them from the sorted set and return them. It won't return
-# anything if it isn't able to remove the items it reads.
+# Read tasks from schedule and atomically pop & return them.
 SCHEDULE_POP_LUA = """\
 local unix_ts = tonumber(ARGV[1])
 local res = redis.call('zrangebyscore', KEYS[1], '-inf', unix_ts)
@@ -474,15 +473,70 @@ if #res and redis.call('zremrangebyscore', KEYS[1], '-inf', unix_ts) == #res the
     return res
 end"""
 
+# Scripts used when acks=True. Leased items are kept in hash of receipt->item.
+# The receipt is also in one of two sorted sets, scored by deadline: "leases"
+# while a worker holds the item, "dlq" once the lease has expired.
+LEASE_LUA = """\
+local queue, wake, items, leases, dlq = unpack(KEYS)
+local t = redis.call('time')
+local now = t[1] * 1000000 + t[2]
+"""
+
+# Redis will not expire leases, so sweep expired leases into DLQ whenever a
+# task is reserved or the DLQ is read.
+LEASE_SWEEP_LUA = LEASE_LUA + """\
+local due = redis.call('zrangebyscore', leases, '-inf', now, 'withscores')
+for i = 1, #due, 2 do
+    redis.call('zrem', leases, due[i])
+    redis.call('zadd', dlq, due[i + 1], due[i])
+end
+"""
+
+# If the client lost our reply and retried, the receipt already has an item.
+LEASE_RESERVE_LUA = LEASE_SWEEP_LUA + """\
+local item = redis.call('hget', items, ARGV[1])
+if item then return item end
+%s
+if not item then return end
+redis.call('hset', items, ARGV[1], item)
+redis.call('zadd', leases, now + ARGV[2] * 1000, ARGV[1])
+if redis.call('exists', queue) == 1 then
+    redis.call('zadd', wake, 0, 1)
+else
+    redis.call('del', wake)
+end
+return item"""
+
+LEASE_TOUCH_LUA = LEASE_LUA + """\
+if not redis.call('zscore', leases, ARGV[1]) then return 0 end
+redis.call('zadd', leases, now + ARGV[2] * 1000, ARGV[1])
+return 1"""
+
+DLQ_REQUEUE_LUA = LEASE_SWEEP_LUA + """\
+local receipts = redis.call('zrange', dlq, 0, ARGV[1] - 1)
+for _, receipt in ipairs(receipts) do
+    local item = redis.call('hget', items, receipt)
+    %s
+    redis.call('hdel', items, receipt)
+    redis.call('zrem', dlq, receipt)
+    redis.call('zadd', wake, 0, 1)
+end
+return #receipts"""
+
 
 class RedisStorage(BaseStorage):
+    acks = False  # Requires Redis>=5.0.
     priority = False  # Use PriorityRedisStorage instead. Requires Redis>=5.0.
     redis_client = Redis
+
+    pop_lua = "item = redis.call('rpop', queue)"
+    push_lua = "redis.call('lpush', queue, item)"
 
     def __init__(self, name='huey', blocking=True, read_timeout=1,
                  connection_pool=None, url=None, client_name=None,
                  notify_result=False, notify_result_ttl=60,
-                 clean_name=True, **connection_params):
+                 clean_name=True, acks=False, lease_timeout=300,
+                 **connection_params):
 
         if Redis is None:
             raise ConfigurationError('"redis" python module not found, cannot '
@@ -509,6 +563,12 @@ class RedisStorage(BaseStorage):
         self.conn = self.redis_client(connection_pool=connection_pool)
         self.connection_params = connection_params
         self._pop = self.conn.register_script(SCHEDULE_POP_LUA)
+        self._sweep = self.conn.register_script(LEASE_SWEEP_LUA)
+        self._reserve = self.conn.register_script(
+            LEASE_RESERVE_LUA % self.pop_lua)
+        self._touch = self.conn.register_script(LEASE_TOUCH_LUA)
+        self._requeue = self.conn.register_script(
+            DLQ_REQUEUE_LUA % self.push_lua)
 
         self.name = self.clean_name(name) if clean_name else name
         self.queue_key = 'huey.redis.%s' % self.name
@@ -518,6 +578,16 @@ class RedisStorage(BaseStorage):
         self.notify_prefix = 'huey.notify.%s.' % self.name
         self.notify_result = notify_result
         self.notify_result_ttl = notify_result_ttl
+
+        self.acks = acks
+        # As in hueystore, None selects the default.
+        self.lease_timeout = lease_timeout or 300
+        self.wake_key = 'huey.wake.%s' % self.name
+        self.lease_item_key = 'huey.lease_items.%s' % self.name
+        self.lease_key = 'huey.leases.%s' % self.name
+        self.dlq_key = 'huey.dlq.%s' % self.name
+        self.lease_keys = (self.queue_key, self.wake_key, self.lease_item_key,
+                           self.lease_key, self.dlq_key)
 
         if client_name is not None:
             self.conn.client_setname(client_name)
@@ -547,11 +617,21 @@ class RedisStorage(BaseStorage):
     def convert_ts(self, ts):
         return time.mktime(ts.timetuple()) + (ts.microsecond * 1e-6)
 
-    def enqueue(self, data, priority=None):
+    def _push(self, conn, data, priority=None):
         if priority:
             raise NotImplementedError('Task priorities are not supported by '
                                       'this storage.')
-        self.conn.lpush(self.queue_key, data)
+        conn.lpush(self.queue_key, data)
+
+    def enqueue(self, data, priority=None):
+        if not self.acks:
+            return self._push(self.conn, data, priority)
+
+        # Scripts cannot block, so reserve() blocks on the wake key instead.
+        pipe = self.conn.pipeline()
+        self._push(pipe, data, priority)
+        pipe.zadd(self.wake_key, {'1': 0})
+        pipe.execute()
 
     def dequeue(self):
         if self.blocking:
@@ -564,6 +644,67 @@ class RedisStorage(BaseStorage):
                 return None
         else:
             return self.conn.rpop(self.queue_key)
+
+    def _unpack(self, item):
+        return item
+
+    def _lease(self):
+        receipt = uuid.uuid4().hex
+        item = self._reserve(keys=self.lease_keys,
+                             args=[receipt, int(self.lease_timeout * 1000)])
+        if item is None:
+            return None, None
+        return self._unpack(item), receipt
+
+    def reserve(self):
+        if not self.acks:
+            return super(RedisStorage, self).reserve()
+
+        data, receipt = self._lease()
+        if data is None and self.blocking:
+            try:
+                if self.conn.bzpopmin(self.wake_key,
+                                      timeout=self.read_timeout):
+                    return self._lease()
+            except TimeoutError:
+                pass  # As in dequeue(), ConnectionError propagates.
+        return data, receipt
+
+    def _release(self, *receipts):
+        pipe = self.conn.pipeline()
+        pipe.hdel(self.lease_item_key, *receipts)
+        pipe.zrem(self.lease_key, *receipts)
+        pipe.zrem(self.dlq_key, *receipts)
+        return pipe.execute()[0]
+
+    def ack(self, receipt):
+        return self._release(receipt) != 0
+
+    def touch(self, receipt, timeout=None):
+        timeout = int((timeout or self.lease_timeout) * 1000)
+        return self._touch(keys=self.lease_keys, args=[receipt, timeout]) != 0
+
+    def dlq_size(self):
+        self._sweep(keys=self.lease_keys)
+        return self.conn.zcard(self.dlq_key)
+
+    def dlq_items(self, limit=None):
+        self._sweep(keys=self.lease_keys)
+        stop = limit - 1 if limit else -1
+        receipts = self.conn.zrange(self.dlq_key, 0, stop)
+        if not receipts:
+            return []
+        items = self.conn.hmget(self.lease_item_key, receipts)
+        return [self._unpack(i) for i in items if i is not None]
+
+    def dlq_requeue(self, count=None):
+        return self._requeue(keys=self.lease_keys, args=[count or 0])
+
+    def flush_dlq(self):
+        self._sweep(keys=self.lease_keys)
+        receipts = self.conn.zrange(self.dlq_key, 0, -1)
+        if receipts:
+            self._release(*receipts)
 
     def queue_size(self):
         return self.conn.llen(self.queue_key)
@@ -687,6 +828,10 @@ class RedisStorage(BaseStorage):
     def flush_counters(self):
         self.conn.delete(self.counter_key)
 
+    def flush_all(self):
+        super(RedisStorage, self).flush_all()
+        self.conn.delete(*self.lease_keys)
+
 
 class RedisExpireStorage(RedisStorage):
     # Redis storage subclass that adds expiration to task result values. Since
@@ -778,7 +923,17 @@ class RedisExpireStorage(RedisStorage):
 class RedisPriorityQueue(object):
     priority = True
 
-    def enqueue(self, data, priority=None):
+    # Prefix leased items with their score, so requeueing keeps the priority.
+    pop_lua = """\
+local res = redis.call('zpopmin', queue)
+item = res[1] and struct.pack('>d', res[2]) .. res[1]"""
+    push_lua = """\
+redis.call('zadd', queue, struct.unpack('>d', item), string.sub(item, 9))"""
+
+    def _unpack(self, item):
+        return item[16:]  # Score and timestamp, 8 bytes each.
+
+    def _push(self, conn, data, priority=None):
         priority = 0 if priority is None else -priority
         # Prefix the message with an encoded timestamp to ensure that messages
         # created with the same priority are stored in the correct order. Since
@@ -786,7 +941,7 @@ class RedisPriorityQueue(object):
         # identical messages, except they are enqueued on the same microsecond,
         # from being treated as a single item.
         prefix = struct.pack('>Q', int(time.time() * 1e6))
-        self.conn.zadd(self.queue_key, {prefix + data: priority})
+        conn.zadd(self.queue_key, {prefix + data: priority})
 
     def dequeue(self):
         if self.blocking:

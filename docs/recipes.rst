@@ -21,6 +21,8 @@ re-enqueue them:
     def on_interrupted(signal, task, *args, **kwargs):
         huey.enqueue(task)
 
+Do not use this handler with ``acks=True``, see :ref:`acks`.
+
 Run the consumer with ``-g TERM``, so the ``SIGTERM`` sent by most process
 managers is a graceful shutdown, and set ``--shutdown-timeout`` a few seconds
 under the supervisor's kill deadline (see :ref:`deployment-signals`). With
@@ -295,7 +297,8 @@ destructive, so a task that has been handed to a worker exists only in that
 worker's memory, and if the worker dies mid-task it is gone. This is huey's
 normal at-most-once behavior, not something Sentinel introduces.
 High-availability Redis does not make individual tasks durable, so pair it
-with idempotent task design and the :ref:`recipe-interrupted-tasks` recipe.
+with idempotent task design and either :ref:`acks=True <acks>` or the
+:ref:`recipe-interrupted-tasks` recipe.
 
 Valkey and Redict
 ^^^^^^^^^^^^^^^^^
@@ -309,8 +312,8 @@ Valkey and Redict are wire-compatible with Redis and work with
 Redis Cluster
 ^^^^^^^^^^^^^
 
-RedisHuey's Redis usage is single-key (the one Lua script was
-made cluster-safe in 2.4.2), but :py:class:`RedisHuey` constructs a standard
+RedisHuey's Redis usage is single-key unless ``acks=True`` (the schedule script
+was made cluster-safe in 2.4.2), but :py:class:`RedisHuey` constructs a standard
 redis-py client and connection pool, and does not support redis-py's
 ``RedisCluster`` client directly. For high availability, Sentinel is the
 supported topology.

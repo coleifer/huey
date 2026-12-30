@@ -42,6 +42,10 @@ Huey types
         ``app-v1`` and ``appv1``
         share keys. Pass false to use the name verbatim (this will become the
         default in a future release).
+    :param bool acks: lease tasks and acknowledge them after they run, see
+        :ref:`acks`. Default is false. Requires Redis 5.0 or newer.
+    :param lease_timeout: seconds a worker may hold a task before it is moved to
+        the dead-letter queue. Default is 300.
 
     The `redis-py documentation <https://redis-py.readthedocs.io/en/latest/>`_
     contains the complete list of arguments supported by the Redis client.
@@ -796,6 +800,15 @@ Huey object
             automatically enqueue a task for execution. You only need to call
             :py:meth:`~Huey.enqueue` directly when working with pipelines,
             groups, or chords.
+
+    .. py:method:: touch(task, timeout=None)
+
+        :param Task task: a task that is currently running.
+        :param timeout: seconds from now, defaults to ``lease_timeout``.
+        :returns: ``True`` if the lease was extended, ``False`` if it was
+            already lost, or ``None`` if the task is not leased.
+
+        Extend the lease of a running task. See :ref:`acks`.
 
     .. py:method:: revoke(task, revoke_until=None, revoke_once=False)
 
@@ -2402,7 +2415,7 @@ Storage
 
 Huey comes with several built-in storage implementations:
 
-.. py:class:: RedisStorage(name='huey', blocking=True, read_timeout=1, connection_pool=None, url=None, client_name=None, notify_result=False, notify_result_ttl=60, clean_name=True, **connection_params)
+.. py:class:: RedisStorage(name='huey', blocking=True, read_timeout=1, connection_pool=None, url=None, client_name=None, notify_result=False, notify_result_ttl=60, clean_name=True, acks=False, lease_timeout=300, **connection_params)
 
     :param str name: namespace for storage.
     :param bool blocking: Use blocking-pop when reading from the queue (as
@@ -2419,6 +2432,10 @@ Huey comes with several built-in storage implementations:
         expired.
     :param bool clean_name: strip characters other than letters, digits and
         underscore from the name when building Redis keys. Default is true.
+    :param bool acks: lease tasks and acknowledge them after they run, see
+        :ref:`acks`. Default is false. Requires Redis 5.0 or newer.
+    :param lease_timeout: seconds a worker may hold a task before it is moved to
+        the dead-letter queue. Default is 300.
 
     Additional keyword arguments are passed to redis-py's ``ConnectionPool``
     (``host``, ``port``, ``db``, ``password``, ``socket_timeout`` and so on).
@@ -2426,8 +2443,27 @@ Huey comes with several built-in storage implementations:
     `redis-py documentation <https://redis-py.readthedocs.io/en/latest/>`_ for
     the complete list.
 
+    .. py:method:: dlq_size()
 
-.. py:class:: RedisExpireStorage(name='huey', expire_time=86400, blocking=True, read_timeout=1, connection_pool=None, url=None, client_name=None, notify_result=False, notify_result_ttl=60, **connection_params)
+        :returns: number of tasks in the dead-letter queue.
+
+    .. py:method:: dlq_items(limit=None)
+
+        :returns: list of serialized tasks, oldest first. Use
+            ``huey.deserialize_task()`` to read them.
+
+    .. py:method:: dlq_requeue(count=None)
+
+        Move the oldest ``count`` tasks back to the queue, or all of them.
+
+        :returns: number of tasks requeued.
+
+    .. py:method:: flush_dlq()
+
+        Remove all tasks from the dead-letter queue.
+
+
+.. py:class:: RedisExpireStorage(name='huey', expire_time=86400, blocking=True, read_timeout=1, connection_pool=None, url=None, client_name=None, notify_result=False, notify_result_ttl=60, clean_name=True, acks=False, lease_timeout=300, **connection_params)
 
     :param int expire_time: TTL for results of individual tasks.
 
@@ -2439,7 +2475,7 @@ Huey comes with several built-in storage implementations:
     over time.
 
 
-.. py:class:: PriorityRedisStorage(name='huey', blocking=True, read_timeout=1, connection_pool=None, url=None, client_name=None, notify_result=False, notify_result_ttl=60, clean_name=True, **connection_params)
+.. py:class:: PriorityRedisStorage(name='huey', blocking=True, read_timeout=1, connection_pool=None, url=None, client_name=None, notify_result=False, notify_result_ttl=60, clean_name=True, acks=False, lease_timeout=300, **connection_params)
 
     :param str name: namespace for storage.
     :param bool blocking: Use blocking-zpopmin when reading from the queue (as
@@ -2456,6 +2492,10 @@ Huey comes with several built-in storage implementations:
         expired.
     :param bool clean_name: strip characters other than letters, digits and
         underscore from the name when building Redis keys. Default is true.
+    :param bool acks: lease tasks and acknowledge them after they run, see
+        :ref:`acks`. Default is false. Requires Redis 5.0 or newer.
+    :param lease_timeout: seconds a worker may hold a task before it is moved to
+        the dead-letter queue. Default is 300.
 
     Redis storage that uses a different data-structure for the task queue in
     order to support task priorities.

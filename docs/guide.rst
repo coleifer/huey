@@ -1541,6 +1541,59 @@ interrupted tasks:
     If your task is not idempotent, consider tracking execution state
     externally (e.g. in a database) rather than blindly re-enqueueing.
 
+If the worker is killed outright, no signal is sent. To recover those tasks see
+:ref:`acks`.
+
+.. _acks:
+
+Acknowledgments and the dead-letter queue
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default a task is removed from the queue before it runs. If the worker is
+killed (``SIGKILL``, out of memory, power loss), the task is lost.
+
+With ``acks=True`` the worker leases the task, and acknowledges it after it
+runs. If the lease expires first, the task moves to the dead-letter queue:
+
+.. code-block:: python
+
+    huey = RedisHuey('my-app', acks=True, lease_timeout=600)
+
+    huey.storage.dlq_size()
+    huey.storage.dlq_items()  # Serialized tasks, oldest first.
+    huey.storage.dlq_requeue()  # Requeue all, or pass a count.
+    huey.storage.flush_dlq()
+
+Huey does not requeue dead-lettered tasks or report them, so monitor
+``dlq_size()``. A task that raises an exception was still acknowledged, and is
+retried or not according to its ``retries``.
+
+``lease_timeout`` is in seconds and must exceed the run time of your longest
+task. A long task can extend its own lease:
+
+.. code-block:: python
+
+    @huey.task(context=True)
+    def build_report(task=None):
+        for chunk in read_chunks():
+            process(chunk)
+            huey.touch(task)  # Expires `lease_timeout` seconds from now.
+
+If a task outlives its lease it appears in the dead-letter queue while it is
+running, and is removed when it finishes. Requeueing it in the meantime runs it
+twice.
+
+.. warning::
+    Do not combine ``acks=True`` with a ``SIGNAL_INTERRUPTED`` handler that
+    re-enqueues the task. The interrupted task was not acknowledged, so it will
+    also be dead-lettered.
+
+Set ``acks=True`` for producers as well as consumers. Otherwise an idle worker
+may take up to ``read_timeout`` seconds to notice a new task.
+
+Supported by all the Redis storages (Redis 5.0 or newer) and by
+``huey.contrib.hueystore``.
+
 .. _logging:
 
 Logging
