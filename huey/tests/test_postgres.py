@@ -1,5 +1,7 @@
 import gc
 import os
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -30,6 +32,18 @@ def pg_available():
 
 requires_postgres = unittest.skipIf(not pg_available(),
                                     'requires postgres server')
+
+
+class TestPostgresImport(unittest.TestCase):
+    def test_psycopg_imported_late(self):
+        # Importing huey must not import psycopg, or it will not notice gevent
+        # patches applied by the application and block all greenlet workers.
+        code = ('import sys, huey.bin.huey_consumer; '
+                'print("psycopg" in sys.modules)')
+        root = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+        out = subprocess.check_output([sys.executable, '-c', code],
+                                      cwd=os.path.abspath(root))
+        self.assertEqual(out.strip(), b'False')
 
 
 @requires_postgres

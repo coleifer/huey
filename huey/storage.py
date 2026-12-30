@@ -27,11 +27,6 @@ try:
 except ImportError:
     ConnectionPool = Redis = TimeoutError = None
 
-try:
-    import psycopg
-except ImportError:
-    psycopg = None
-
 from huey.constants import EmptyData
 from huey.exceptions import ConfigurationError
 from huey.utils import FileLock
@@ -1341,7 +1336,11 @@ class PostgresStorage(BaseSqlStorage):
     def __init__(self, name='huey', dsn=None, connection=None, blocking=True,
                  read_timeout=1, table_prefix='huey', create_tables=True,
                  **connection_params):
-        if psycopg is None:
+        # Imported here because psycopg checks for gevent only once, at import.
+        # Applications apply the gevent patch after the consumer loads huey.
+        try:
+            import psycopg
+        except ImportError:
             raise ConfigurationError('"psycopg" (version 3.2 or newer) not '
                                      'found, cannot use Postgres storage '
                                      'backend. Run "pip install psycopg" to '
@@ -1400,6 +1399,7 @@ class PostgresStorage(BaseSqlStorage):
         if self.connection is not None:
             conn = self.connection()
         else:
+            import psycopg
             conn = psycopg.connect(self.dsn or '', **self.connection_params)
         conn.autocommit = True
         return conn
