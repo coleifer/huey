@@ -2447,14 +2447,18 @@ Huey comes with several built-in storage implementations:
 
         :returns: number of tasks in the dead-letter queue.
 
-    .. py:method:: dlq_items(limit=None)
+    .. py:method:: dlq_items(limit=None, receipts=False)
 
+        :param bool receipts: return a list of ``(data, receipt)``.
         :returns: list of serialized tasks, oldest first. Use
             ``huey.deserialize_task()`` to read them.
 
-    .. py:method:: dlq_requeue(count=None)
+        To discard a single task, pass its receipt to ``ack()``.
 
-        Move the oldest ``count`` tasks back to the queue, or all of them.
+    .. py:method:: dlq_requeue(count=None, receipt=None)
+
+        Move the oldest ``count`` tasks back to the queue, or all of them. Pass
+        a ``receipt`` to requeue a single task.
 
         :returns: number of tasks requeued.
 

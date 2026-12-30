@@ -13,6 +13,7 @@ Measurements
 * :py:meth:`Huey.scheduled_count`, tasks scheduled with a future ``eta``.
 * :py:meth:`Huey.result_count`, key/value pairs in the result store (results,
   plus revoke flags and locks).
+* ``huey.storage.dlq_size()``, tasks in the :ref:`dead-letter queue <acks>`.
 
 From signals, recorded in the consumer:
 
@@ -48,6 +49,8 @@ in-process registry scraped separately (prometheus).
 What to alert on
 ----------------
 
+* ``dlq_size()`` above zero, if you use ``acks=True``. A worker died, or a task
+  ran longer than its lease.
 * ``pending_count`` growing across several samples. Workers are not keeping
   up, or the consumer is down.
 * ``SIGNAL_ERROR`` rate, per task. A retrying task emits ``SIGNAL_ERROR``

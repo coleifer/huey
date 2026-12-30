@@ -185,11 +185,15 @@ class HueyStoreStorage(BaseStorage):
     def dlq_size(self):
         return self.cmd('DLQLEN', self.name)
 
-    def dlq_items(self, limit=None):
-        return self.cmd('DLQITEMS', self.name, limit or 0)
+    def dlq_items(self, limit=None, receipts=False):
+        if not receipts:
+            return self.cmd('DLQITEMS', self.name, limit or 0)
+        items = self.cmd('DLQITEMS', self.name, limit or 0, 1)
+        return list(zip(items[1::2], items[::2]))
 
-    def dlq_requeue(self, count=None):
-        return self.cmd('DLQREQUEUE', self.name, count or 0)
+    def dlq_requeue(self, count=None, receipt=None):
+        args = () if receipt is None else (receipt,)
+        return self.cmd('DLQREQUEUE', self.name, count or 0, *args)
 
     def flush_dlq(self):
         self.cmd('DLQFLUSH', self.name)

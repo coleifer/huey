@@ -100,6 +100,35 @@ class BaseStorage(object):
         """
         pass
 
+    def dlq_size(self):
+        """
+        Return the number of tasks whose lease expired before they were ack'd.
+        """
+        return 0
+
+    def dlq_items(self, limit=None, receipts=False):
+        """
+        Non-destructively read tasks from the dead-letter queue, oldest first.
+        If `receipts`, return a list of (data, receipt). The receipt may be
+        passed to dlq_requeue(), or to ack() to discard the task.
+        """
+        return []
+
+    def dlq_requeue(self, count=None, receipt=None):
+        """
+        Return tasks to the queue: the one with the given receipt, the oldest
+        `count`, or all of them.
+
+        :return: Number of tasks requeued.
+        """
+        return 0
+
+    def flush_dlq(self):
+        """
+        Remove all data from the dead-letter queue.
+        """
+        pass
+
     def queue_size(self):
         """
         Return the length of the queue.
@@ -513,7 +542,12 @@ redis.call('zadd', leases, now + ARGV[2] * 1000, ARGV[1])
 return 1"""
 
 DLQ_REQUEUE_LUA = LEASE_SWEEP_LUA + """\
-local receipts = redis.call('zrange', dlq, 0, ARGV[1] - 1)
+local receipts = {ARGV[2]}
+if not ARGV[2] then
+    receipts = redis.call('zrange', dlq, 0, ARGV[1] - 1)
+elseif not redis.call('zscore', dlq, ARGV[2]) then
+    return 0
+end
 for _, receipt in ipairs(receipts) do
     local item = redis.call('hget', items, receipt)
     %s
@@ -688,17 +722,22 @@ class RedisStorage(BaseStorage):
         self._sweep(keys=self.lease_keys)
         return self.conn.zcard(self.dlq_key)
 
-    def dlq_items(self, limit=None):
+    def dlq_items(self, limit=None, receipts=False):
         self._sweep(keys=self.lease_keys)
         stop = limit - 1 if limit else -1
-        receipts = self.conn.zrange(self.dlq_key, 0, stop)
-        if not receipts:
+        keys = self.conn.zrange(self.dlq_key, 0, stop)
+        if not keys:
             return []
-        items = self.conn.hmget(self.lease_item_key, receipts)
-        return [self._unpack(i) for i in items if i is not None]
+        items = self.conn.hmget(self.lease_item_key, keys)
+        accum = [(self._unpack(item), key.decode('utf8'))
+                 for item, key in zip(items, keys) if item is not None]
+        return accum if receipts else [data for data, _ in accum]
 
-    def dlq_requeue(self, count=None):
-        return self._requeue(keys=self.lease_keys, args=[count or 0])
+    def dlq_requeue(self, count=None, receipt=None):
+        args = [count or 0]
+        if receipt is not None:
+            args.append(receipt)
+        return self._requeue(keys=self.lease_keys, args=args)
 
     def flush_dlq(self):
         self._sweep(keys=self.lease_keys)

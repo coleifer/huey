@@ -341,6 +341,28 @@ class AckTests(object):
         self.assertEqual(self.s.dlq_requeue(), 0)
         self.assertEqual(self.s.queue_size(), 0)
 
+    def test_dlq_receipt(self):
+        s = self.short_lease()
+        for data in (b't1', b't2', b't3'):
+            s.enqueue(data)
+        r1, r2, r3 = [s.reserve()[1] for _ in range(3)]
+        self.expire_leases()
+        self.assertEqual(self.s.dlq_items(receipts=True),
+                         [(b't1', r1), (b't2', r2), (b't3', r3)])
+
+        self.assertEqual(self.s.dlq_requeue(receipt=r2), 1)
+        self.assertEqual(self.s.dlq_requeue(receipt=r2), 0)
+        self.assertTrue(self.s.ack(r1))
+        self.assertEqual(self.s.dlq_requeue(receipt=r1), 0)
+        self.assertEqual(self.s.dlq_items(), [b't3'])
+
+        # Outstanding leases cannot be requeued.
+        data, r4 = self.s.reserve()
+        self.assertEqual(data, b't2')
+        self.assertEqual(self.s.dlq_requeue(receipt=r4), 0)
+        self.assertTrue(self.s.ack(r4))
+        self.assertEqual(self.s.queue_size(), 0)
+
     def test_dlq_priority(self):
         if not self.s.priority:
             self.skipTest('priority support required')
