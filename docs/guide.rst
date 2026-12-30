@@ -1565,7 +1565,9 @@ runs. If the lease expires first, the task moves to the dead-letter queue:
     huey.storage.flush_dlq()
 
 Huey does not requeue dead-lettered tasks or report them, so monitor
-``dlq_size()``. A task that raises an exception was still acknowledged, and is
+``dlq_size()``. The :ref:`Django <django-admin-stats>` and
+:ref:`Flask-Peewee <flask-admin>` admins list them, with controls to requeue or
+discard. A task that raises an exception was still acknowledged, and is
 retried or not according to its ``retries``.
 
 ``lease_timeout`` is in seconds and must exceed the run time of your longest

@@ -10,7 +10,9 @@ except ImportError:
     peewee = None
 
 from huey import signals as S
+from huey.api import RedisHuey
 from huey.tests.base import BaseTestCase
+from huey.tests.test_storage import REDIS_VERSION
 
 if peewee is not None:
     from huey.contrib import stats as stats_mod
@@ -257,6 +259,69 @@ class TestDashboardContext(StatsTestCase):
         rows = stats_mod.dashboard_context(self.huey, stats)['known']
         self.assertTrue(rows[0]['registered'])
         self.assertTrue(rows[0]['stats'] is None)
+
+
+class TestDashboardDLQ(StatsTestCase):
+    def test_unsupported_storage(self):
+        context = stats_mod.dashboard_context(self.huey, self.get_stats())
+        self.assertEqual(context['live']['dlq'], 0)
+        self.assertEqual(context['dlq'], [])
+
+
+@unittest.skipIf(REDIS_VERSION < 5, 'Requires Redis >= 5.0')
+class TestDashboardDLQRedis(StatsTestCase):
+    def get_huey(self):
+        return RedisHuey(utc=False, acks=True, lease_timeout=0.01)
+
+    def setUp(self):
+        super(TestDashboardDLQRedis, self).setUp()
+        self.s.flush_all()
+
+    def tearDown(self):
+        self.s.flush_all()
+        super(TestDashboardDLQRedis, self).tearDown()
+
+    def kill(self, n):
+        ids = [self.task_a().id for _ in range(n)]
+        for _ in range(n):
+            self.s.reserve()
+        time.sleep(0.02)
+        return ids
+
+    def run_action(self, op, **form):
+        stats_mod.run_action(self.huey, op, form)
+
+    def dlq_ids(self):
+        return [row['id'] for row in stats_mod.dlq_tasks(self.huey)]
+
+    def test_actions(self):
+        t1, t2, t3, t4 = self.kill(4)
+        self.assertEqual(stats_mod.live_counts(self.huey)['dlq'], 4)
+        self.assertEqual(self.dlq_ids(), [t1, t2, t3, t4])
+        r1, r2, _, _ = [r['receipt'] for r in stats_mod.dlq_tasks(self.huey)]
+
+        self.run_action('dlq_requeue', receipt=r1)
+        self.assertEqual([t.id for t in self.huey.pending()], [t1])
+        self.run_action('dlq_discard', receipt=r2)
+        self.assertEqual(self.dlq_ids(), [t3, t4])
+        self.run_action('dlq_requeue')
+        self.assertEqual([t.id for t in self.huey.pending()], [t1, t3, t4])
+        self.assertEqual(self.dlq_ids(), [])
+
+        self.kill(1)
+        self.run_action('flush_dlq')
+        self.assertEqual(self.dlq_ids(), [])
+
+    def test_unregistered_and_unreadable(self):
+        t1, = self.kill(1)
+        self.s.enqueue(b'garbage')
+        self.s.reserve()
+        time.sleep(0.02)
+        self.task_a.unregister()  # Not imported by the web process.
+        rows = stats_mod.dlq_tasks(self.huey)
+        self.assertEqual([(r['task'], r['id']) for r in rows],
+                         [('task_a', t1), ('(unreadable)', None)])
+        self.assertTrue(all(r['receipt'] for r in rows))
 
 
 class TestSearchEvents(StatsTestCase):

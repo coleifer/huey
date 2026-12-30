@@ -361,7 +361,8 @@ def live_counts(huey):
     data = {}
     for key, method in (('pending', huey.pending_count),
                         ('scheduled', huey.scheduled_count),
-                        ('results', huey.result_count)):
+                        ('results', huey.result_count),
+                        ('dlq', huey.storage.dlq_size)):
         try:
             data[key] = method()
         except Exception:
@@ -383,6 +384,25 @@ def scheduled_tasks(huey, limit=50):
                 for t in huey.scheduled(limit)]
     except Exception:
         return []
+
+
+def dlq_tasks(huey, limit=50):
+    try:
+        items = huey.storage.dlq_items(limit, receipts=True)
+    except Exception:
+        return []
+
+    # Read the message instead of the task, which may not be imported in this
+    # process. Tasks that cannot be deserialized also end up in the DLQ.
+    accum = []
+    for data, receipt in items:
+        try:
+            message = huey.serializer.deserialize(data)
+            name, task_id = message.name.rsplit('.', 1)[-1], message.id
+        except Exception:
+            name, task_id = '(unreadable)', None
+        accum.append({'task': name, 'id': task_id, 'receipt': receipt})
+    return accum
 
 
 def known_tasks(huey):
@@ -416,6 +436,7 @@ def dashboard_context(huey, stats, list_limit=50, event_limit=50,
             'events': stats.recent_events(event_limit),
             'pending': pending_tasks(huey, list_limit),
             'scheduled': scheduled_tasks(huey, list_limit),
+            'dlq': dlq_tasks(huey, list_limit),
             'throughput': stats.throughput(throughput_minutes)}
 
 
@@ -436,6 +457,12 @@ def run_action(huey, op, form):
         huey.storage.flush_schedule()
     elif op == 'flush_locks':
         huey.flush_locks()
+    elif op == 'flush_dlq':
+        huey.storage.flush_dlq()
+    elif op == 'dlq_requeue':
+        huey.storage.dlq_requeue(receipt=form.get('receipt'))
+    elif op == 'dlq_discard':
+        huey.storage.ack(form['receipt'])
 
 
 def enable_stats(huey, db, **kwargs):

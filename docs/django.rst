@@ -409,14 +409,15 @@ The admin index gets a *Huey* section:
 * **Dashboard**: live queue depths, a throughput chart, per-task statistics,
   currently-running tasks and recent events, refreshed every 5 seconds, with
   controls to revoke/restore tasks and flush the queue, schedule, results or
-  locks.
+  locks. If there are tasks in the :ref:`dead-letter queue <acks>` they are
+  listed here, and can be requeued or discarded.
 * **Events**: a filterable, searchable log of the raw signal events, linked
   from the dashboard's *Recent events* heading. Filter by signal or task,
   search across task id, task name and error text, and page back through the
   retained history.
 
 Staff users with the ``hueystats.view_hueydashboard`` permission can see both
-pages. The revoke, restore and flush controls require
+pages. The revoke, restore, requeue, discard and flush controls require
 ``hueystats.change_hueydashboard``.
 
 Options may be provided via a ``HUEY_STATS`` setting:

@@ -9,7 +9,9 @@ Flask-Peewee admin
 provided by `flask-peewee <https://github.com/coleifer/flask-peewee>`_. The
 dashboard shows live queue depths, currently-running tasks, recent events,
 per-task throughput and error-rates, and provides controls for revoking or
-restoring tasks and flushing the queue, schedule, results or locks.
+restoring tasks and flushing the queue, schedule, results or locks. If there
+are tasks in the :ref:`dead-letter queue <acks>` they are listed here, and can
+be requeued or discarded.
 
 The panel is a front-end for the :ref:`task statistics engine <task-stats>`,
 so its data comes from two places:

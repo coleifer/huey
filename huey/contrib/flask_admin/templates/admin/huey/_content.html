@@ -22,6 +22,48 @@
   {% endfor %}
 </div>
 
+{# ---- dead-letter queue ---- #}
+{% if live.dlq %}
+<div class="card mb-4 border-danger-subtle"><div class="card-body">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h6 class="mb-0">Dead-letter queue <span class="badge bg-danger">{{ live.dlq }}</span></h6>
+    <div class="d-flex gap-2">
+      <form method="post" action="{{ url_for(panel.get_url_name('action')) }}" onsubmit="return confirm('Requeue all? Any task that is still running will run twice.');">
+        <input type="hidden" name="op" value="dlq_requeue">
+        <button class="btn btn-sm btn-outline-secondary py-0">Requeue all</button>
+      </form>
+      <form method="post" action="{{ url_for(panel.get_url_name('action')) }}" onsubmit="return confirm('Flush dead-letter queue? This cannot be undone.');">
+        <input type="hidden" name="op" value="flush_dlq">
+        <button class="btn btn-sm btn-outline-danger py-0">Flush</button>
+      </form>
+    </div>
+  </div>
+  <div class="table-responsive">
+  <table class="table table-sm table-hover huey-tbl mb-0">
+    <thead><tr><th>Task</th><th>ID</th><th></th></tr></thead>
+    <tbody>
+    {% for d in dlq %}
+      <tr><td class="fw-semibold text-break">{{ d.task }}</td>
+          <td class="huey-mono text-body-secondary text-break">{{ d.id or '&mdash;'|safe }}</td>
+          <td class="text-end text-nowrap">
+            <form method="post" action="{{ url_for(panel.get_url_name('action')) }}" class="d-inline">
+              <input type="hidden" name="op" value="dlq_requeue">
+              <input type="hidden" name="receipt" value="{{ d.receipt }}">
+              <button class="btn btn-sm btn-outline-secondary py-0">Requeue</button>
+            </form>
+            <form method="post" action="{{ url_for(panel.get_url_name('action')) }}" class="d-inline" onsubmit="return confirm('Discard task? This cannot be undone.');">
+              <input type="hidden" name="op" value="dlq_discard">
+              <input type="hidden" name="receipt" value="{{ d.receipt }}">
+              <button class="btn btn-sm btn-outline-danger py-0">Discard</button>
+            </form>
+          </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div></div>
+{% endif %}
+
 {# ---- throughput ---- #}
 <div class="card mb-4"><div class="card-body">
   <div class="d-flex justify-content-between mb-2">

@@ -1,7 +1,7 @@
 {% extends "admin/panels/base.html" %}
 {% import "admin/huey/_macros.html" as h %}
 
-{% block panel_title %}Huey{% if not enabled %} <span class="badge bg-secondary fw-normal">metrics off</span>{% endif %}{% endblock %}
+{% block panel_title %}Huey{% if not enabled %} <span class="badge bg-secondary fw-normal">metrics off</span>{% endif %}{% if live.dlq %} <span class="badge bg-danger fw-normal">{{ live.dlq }} dead</span>{% endif %}{% endblock %}
 
 {% block panel_content %}
 <div class="row text-center g-2 mb-2" style="font-variant-numeric: tabular-nums;">

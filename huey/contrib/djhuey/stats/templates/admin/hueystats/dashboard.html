@@ -23,11 +23,24 @@
   var box = document.getElementById('hs-content');
   if (!box) return;
   var url = box.getAttribute('data-url');
-  var last = '';
   function refresh() {
-    fetch(url, {headers: {'X-Requested-With': 'fetch'}})
-      .then(function (r) { return r.text(); })
-      .then(function (html) { if (html !== last) { last = html; box.innerHTML = html; } })
+    fetch(url, {headers: {'X-Requested-With': 'fetch'}, redirect: 'manual'})
+      .then(function (r) {
+        if (r.type === 'opaqueredirect') location.reload();  // Logged out.
+        if (!r.ok) throw new Error(r.status);
+        return r.text();
+      })
+      .then(function (html) {
+        var next = box.cloneNode(false);
+        next.innerHTML = html;
+        // The CSRF token is different in every response.
+        var token = next.querySelector('[name=csrfmiddlewaretoken]');
+        box.querySelectorAll('[name=csrfmiddlewaretoken]').forEach(function (el) {
+          if (token) el.value = token.value;
+        });
+        // Redrawing loses focus and selected text, so only do it for changes.
+        if (next.innerHTML.trim() !== box.innerHTML.trim()) box.innerHTML = html;
+      })
       .catch(function () {});
   }
   setInterval(refresh, 5000);

@@ -14,6 +14,8 @@ Changelog
 * Add leases and a dead-letter queue to the redis storages, using the same APIs
   as hueystore. Specify `acks=True` to enable. A task whose worker dies is
   moved to the dead-letter queue instead of being lost. Requires Redis 5.0.
+* Show the dead-letter queue in the Django and Flask-Peewee admins, with
+  controls to requeue or discard tasks.
 
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 

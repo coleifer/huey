@@ -14,6 +14,56 @@ for start-up errors from <code>huey.contrib.djhuey.stats</code>.</p>
   {% endfor %}
 </div>
 
+{% if live.dlq %}
+<div class="module hs-mod">
+  <h2>Dead-letter queue &middot; {{ live.dlq }}</h2>
+  <table class="hs-tbl">
+    <thead><tr><th>Task</th><th>ID</th><th></th></tr></thead>
+    <tbody>
+    {% for d in dlq %}
+      <tr><td class="hs-wrap"><strong>{{ d.task }}</strong></td>
+          <td class="hs-mono hs-wrap">
+            {% if d.id %}<a href="{% url 'admin:hueystats_dashboard_events' %}?q={{ d.id|urlencode }}">{{ d.id }}</a>{% else %}&mdash;{% endif %}
+          </td>
+          <td class="hs-r hs-nowrap">
+            {% if can_act %}
+            <form method="post" action="{% url 'admin:hueystats_dashboard_action' %}" class="hs-act">
+              {% csrf_token %}
+              <input type="hidden" name="op" value="dlq_requeue">
+              <input type="hidden" name="receipt" value="{{ d.receipt }}">
+              <button class="hs-btn">Requeue</button>
+            </form>
+            <form method="post" action="{% url 'admin:hueystats_dashboard_action' %}" class="hs-act"
+                  onsubmit="return confirm('Discard task? This cannot be undone.');">
+              {% csrf_token %}
+              <input type="hidden" name="op" value="dlq_discard">
+              <input type="hidden" name="receipt" value="{{ d.receipt }}">
+              <button class="hs-btn hs-btn-danger">Discard</button>
+            </form>
+            {% endif %}
+          </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if can_act %}
+  <div class="hs-pad hs-danger-zone">
+    <form method="post" action="{% url 'admin:hueystats_dashboard_action' %}"
+          onsubmit="return confirm('Requeue all? Any task that is still running will run twice.');">
+      {% csrf_token %}
+      <input type="hidden" name="op" value="dlq_requeue">
+      <button class="hs-btn">Requeue all</button>
+    </form>
+    <form method="post" action="{% url 'admin:hueystats_dashboard_action' %}"
+          onsubmit="return confirm('Flush dead-letter queue? This cannot be undone.');">
+      {% csrf_token %}
+      <input type="hidden" name="op" value="flush_dlq">
+      <button class="hs-btn hs-btn-danger">Flush</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="module hs-mod">
   <h2>Throughput &middot; last {{ throughput.complete|length }} min</h2>
   <div class="hs-pad">
