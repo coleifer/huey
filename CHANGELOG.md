@@ -9,6 +9,8 @@ Changelog
   could raise `FileNotFoundError` when another process removed the file, #938.
 * When results are not stored, a task whose return value cannot be serialized
   for the next task in its pipeline or its chord is treated as failed, #940.
+* Fix `lock_task()` with a `ttl` releasing a lock held by another task, if the
+  `ttl` expired while the task was running, #941.
 
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 

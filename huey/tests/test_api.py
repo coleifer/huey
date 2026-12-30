@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import inspect
 import pickle
+import threading
 import time
 from unittest import mock
 
@@ -2912,6 +2913,22 @@ class TestTaskLocking(BaseTestCase):
         # Task failed due to lock, will be retried, which succeeds now that the
         # lock is released.
         self.assertEqual(self.execute_next(), 6)
+
+    def test_task_lock_ttl_expired(self):
+        # A lock whose ttl expired does not release the next owner's lock.
+        shared = self.huey.lock_task('lock_a', ttl=1)
+        for lock in (shared, self.huey.lock_task('lock_a', ttl=1)):
+            with shared:
+                shared.clear()  # Simulate the ttl expiring.
+                t = threading.Thread(target=lock.acquire)
+                t.start()
+                t.join()
+            self.assertTrue(shared.is_locked())
+            shared.clear()
+
+        with shared:
+            self.assertTrue(shared.is_locked())
+        self.assertFalse(shared.is_locked())
 
 
 class TestRateLimit(BaseTestCase):
