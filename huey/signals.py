@@ -18,6 +18,24 @@ SIGNAL_ENQUEUED = 'enqueued'
 SIGNAL_TIMEOUT = 'timeout'
 SIGNAL_RATE_LIMITED = 'rate-limited'
 
+# Signals for when a task stops running. Task itself may be retried.
+TERMINAL = frozenset((
+    SIGNAL_COMPLETE,
+    SIGNAL_ERROR,
+    SIGNAL_CANCELED,
+    SIGNAL_INTERRUPTED,
+    SIGNAL_EXPIRED,
+    SIGNAL_REVOKED,
+    SIGNAL_TIMEOUT,
+    SIGNAL_LOCKED,
+    SIGNAL_RATE_LIMITED,
+    SIGNAL_RETRYING))
+
+# Task finished executing.
+FINISHED = frozenset((
+    SIGNAL_COMPLETE,
+    SIGNAL_ERROR))
+
 
 class Signal(object):
     __slots__ = ('receivers',)

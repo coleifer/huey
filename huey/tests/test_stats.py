@@ -1,8 +1,10 @@
 import os
+import random
 import threading
 import time
 import unittest
 import warnings
+from unittest import mock
 
 try:
     import peewee
@@ -19,18 +21,14 @@ if peewee is not None:
     from huey.contrib.stats import HueyEvent
     from huey.contrib.stats import HueyInflight
     from huey.contrib.stats import HueyStats
+    from huey.contrib.stats import MemoryBackend
+    from huey.contrib.stats import PeeweeBackend
 
 
 @unittest.skipIf(peewee is None, 'requires peewee')
-class StatsTestCase(BaseTestCase):
-    db_file = '/tmp/huey-stats.db'
-
+class BaseStatsTestCase(BaseTestCase):
     def setUp(self):
-        super(StatsTestCase, self).setUp()
-        if os.path.exists(self.db_file):
-            os.unlink(self.db_file)
-        self.db = peewee.SqliteDatabase(self.db_file)
-        stats_mod.database.initialize(self.db)
+        super(BaseStatsTestCase, self).setUp()
         self.stats = None
 
         @self.huey.task()
@@ -41,24 +39,85 @@ class StatsTestCase(BaseTestCase):
     def tearDown(self):
         if self.stats is not None:
             self.stats.close()
-        if os.path.exists(self.db_file):
-            os.unlink(self.db_file)
-        super(StatsTestCase, self).tearDown()
+        super(BaseStatsTestCase, self).tearDown()
 
-    def get_stats(self, **kwargs):
-        self.stats = HueyStats(self.huey, self.db, **kwargs)
+    def get_stats(self, capture_args=False, flush_interval=0.5, flush_max=200,
+                  **options):
+        # The remaining options are the backend's.
+        self.stats = HueyStats(self.huey, self.get_backend(**options),
+                               capture_args, flush_interval, flush_max)
         self.stats.connect()
         return self.stats
 
 
+class StatsTestCase(BaseStatsTestCase):
+    db_file = '/tmp/huey-stats.db'
+
+    def setUp(self):
+        super(StatsTestCase, self).setUp()
+        if os.path.exists(self.db_file):
+            os.unlink(self.db_file)
+        self.db = peewee.SqliteDatabase(self.db_file)
+        stats_mod.database.initialize(self.db)
+
+    def tearDown(self):
+        super(StatsTestCase, self).tearDown()
+        if os.path.exists(self.db_file):
+            os.unlink(self.db_file)
+
+    def get_backend(self, **options):
+        return PeeweeBackend(self.db, self.huey.name, **options)
+
+
+class MemoryStatsTestCase(BaseStatsTestCase):
+    def get_backend(self, **options):
+        return MemoryBackend(**options)
+
+
+def event(ts, task, signal, task_id='t', duration=None, error=None):
+    return {'ts': ts, 'task_id': task_id, 'task': task, 'signal': signal,
+            'duration': duration, 'error': error, 'args': None}
+
+
 class TestStatsInit(StatsTestCase):
+    def test_enable_stats(self):
+        enable_stats = stats_mod.enable_stats
+        self.stats = enable_stats(self.huey, self.db, max_events=5,
+                                  capture_args=True)
+        self.assertTrue(self.huey._stats is self.stats)
+        self.assertTrue(self.stats.capture_args)
+        self.assertTrue(self.stats._writer.is_alive())
+
+        # The remaining options are the peewee backend's.
+        backend = self.stats.backend
+        self.assertTrue(isinstance(backend, PeeweeBackend))
+        self.assertEqual(backend.max_events, 5)
+        self.assertEqual(backend.name, self.huey.name)
+
+        # Once per huey.
+        self.assertTrue(enable_stats(self.huey, self.db) is self.stats)
+
+    def test_enable_stats_backend(self):
+        enable_stats = stats_mod.enable_stats
+        backend = MemoryBackend(max_events=5)
+
+        # A backend arrives with its options already set.
+        self.assertRaises(TypeError, enable_stats, self.huey, self.db,
+                          backend=backend)
+        self.assertRaises(TypeError, enable_stats, self.huey, backend=backend,
+                          max_events=5)
+
+        self.stats = enable_stats(self.huey, backend=backend, flush_max=7)
+        self.assertTrue(self.stats.backend is backend)
+        self.assertEqual(self.stats._flush_max, 7)
+
     def test_init_closes_own_connection(self):
-        HueyStats(self.huey, self.db)
+        PeeweeBackend(self.db, self.huey.name)
         self.assertTrue(self.db.is_closed())
 
     def test_init_preserves_open_connection(self):
         self.db.connect()
-        HueyStats(self.huey, self.db)
+        PeeweeBackend(self.db, self.huey.name)
         self.assertFalse(self.db.is_closed())
         self.db.close()
 
@@ -324,7 +383,7 @@ class TestDashboardDLQRedis(StatsTestCase):
         self.assertTrue(all(r['receipt'] for r in rows))
 
 
-class TestSearchEvents(StatsTestCase):
+class SearchEventsTests(object):
     def emit(self, task, signal, error=None):
         self.huey._emit(signal, task, error)
 
@@ -407,7 +466,7 @@ class TestSearchEvents(StatsTestCase):
                 for offset, signal in ((0.2, S.SIGNAL_EXECUTING),
                                        (0.4, S.SIGNAL_COMPLETE),
                                        (0.0, S.SIGNAL_ENQUEUED))]
-        HueyEvent.insert_many(rows).execute()
+        stats.backend.write(rows)
 
         expected = [S.SIGNAL_COMPLETE, S.SIGNAL_EXECUTING, S.SIGNAL_ENQUEUED]
         self.assertEqual([r['signal'] for r in stats.search_events()[1]],
@@ -426,7 +485,7 @@ class TestSearchEvents(StatsTestCase):
                     ('app.alpha', None),
                     ('app.pct', 'failed at 100% cpu'),
                     ('app.under', 'a_b mismatch')))]
-        HueyEvent.insert_many(rows).execute()
+        stats.backend.write(rows)
 
         self.assertEqual(stats.search_events(q='%')[0], 1)
         self.assertEqual(stats.search_events(q='_')[0], 1)
@@ -446,11 +505,243 @@ class TestSearchEvents(StatsTestCase):
                                  S.SIGNAL_EXECUTING]))
         self.assertEqual(len(stats.event_tasks()), 2)
 
+
+class TestSearchEvents(SearchEventsTests, StatsTestCase):
     def test_scoped_to_this_queue(self):
         stats = self.setup_events()
-        stats.name = 'other-queue'
+        stats.backend.name = 'other-queue'
         self.assertEqual(stats.search_events()[0], 0)
         self.assertEqual(stats.event_signals(), [])
+
+
+class TestSearchEventsMemory(SearchEventsTests, MemoryStatsTestCase):
+    pass
+
+
+class QueryTests(object):
+    now = 1700000000.0
+
+    def at(self, seconds_ago):
+        return self.now - seconds_ago
+
+    def setUp(self):
+        super(QueryTests, self).setUp()
+        patch = mock.patch('time.time', return_value=self.now)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_window_counts(self):
+        stats = self.get_stats(flush_interval=60)
+        stats.backend.write([
+            event(self.at(10), 'app.a', S.SIGNAL_COMPLETE),
+            event(self.at(20), 'app.a', S.SIGNAL_COMPLETE),
+            event(self.at(30), 'app.a', S.SIGNAL_ERROR),
+            event(self.at(90000), 'app.a', S.SIGNAL_COMPLETE)])
+        self.assertEqual(stats.window_counts(),
+                         {S.SIGNAL_COMPLETE: 2, S.SIGNAL_ERROR: 1})
+        self.assertEqual(stats.window_counts(15), {S.SIGNAL_COMPLETE: 1})
+        self.assertEqual(stats.window_counts(5), {})
+
+    def test_overview(self):
+        stats = self.get_stats(flush_interval=60)
+        self.assertEqual(stats.overview(), {
+            'completed': 0, 'errors': 0, 'retries': 0, 'error_rate': 0,
+            'inflight': 0})
+
+        stats.backend.write([
+            event(self.at(40), 'app.a', S.SIGNAL_EXECUTING, 't1'),
+            event(self.at(30), 'app.a', S.SIGNAL_ERROR, 't1'),
+            event(self.at(30), 'app.a', S.SIGNAL_RETRYING, 't1'),
+            event(self.at(20), 'app.a', S.SIGNAL_COMPLETE, 't2'),
+            event(self.at(15), 'app.a', S.SIGNAL_COMPLETE, 't3'),
+            event(self.at(10), 'app.a', S.SIGNAL_COMPLETE, 't4'),
+            event(self.at(5), 'app.a', S.SIGNAL_EXECUTING, 't5')])
+        self.assertEqual(stats.overview(), {
+            'completed': 3, 'errors': 1, 'retries': 1, 'error_rate': 0.25,
+            'inflight': 1})
+
+    def test_recent_events(self):
+        stats = self.get_stats(flush_interval=60)
+        stats.backend.write([
+            event(self.at(n), 'app.a', S.SIGNAL_ENQUEUED, 't%s' % n)
+            for n in (30, 10, 50, 20, 40)])
+        self.assertEqual([r['task_id'] for r in stats.recent_events()],
+                         ['t10', 't20', 't30', 't40', 't50'])
+
+        newest, = stats.recent_events(1)
+        newest.pop('time')  # Formatted in the local timezone.
+        self.assertEqual(newest, {
+            'ts': self.at(10), 'task': 'a', 'task_full': 'app.a',
+            'task_id': 't10', 'signal': S.SIGNAL_ENQUEUED, 'duration': None,
+            'error': None, 'args': None})
+
+    def test_inflight(self):
+        stats = self.get_stats(flush_interval=60)
+        stats.backend.write([
+            event(self.at(30), 'app.a', S.SIGNAL_EXECUTING, 't1'),
+            event(self.at(20), 'app.b', S.SIGNAL_EXECUTING, 't2'),
+            event(self.at(50), 'app.a', S.SIGNAL_EXECUTING, 't3')])
+        stats.backend.write([
+            event(self.at(10), 'app.a', S.SIGNAL_COMPLETE, 't1')])
+
+        # Longest-running first.
+        self.assertEqual(stats.inflight(), [
+            {'task': 'a', 'id': 't3', 'started': self.at(50), 'elapsed': 50},
+            {'task': 'b', 'id': 't2', 'started': self.at(20), 'elapsed': 20}])
+
+    def test_task_breakdown(self):
+        stats = self.get_stats(flush_interval=60)
+        self.assertEqual(stats.task_breakdown(), [])
+
+        rows = [event(self.at(9), 'app.a', S.SIGNAL_EXECUTING)] * 3
+        rows += [event(self.at(8), 'app.a', S.SIGNAL_COMPLETE, duration=1.0),
+                 event(self.at(7), 'app.a', S.SIGNAL_COMPLETE, duration=3.0),
+                 event(self.at(6), 'app.a', S.SIGNAL_ERROR, duration=9.0),
+                 event(self.at(6), 'app.a', S.SIGNAL_RETRYING),
+                 event(self.at(5), 'app.b', S.SIGNAL_EXECUTING),
+                 event(self.at(4), 'app.b', S.SIGNAL_COMPLETE, duration=0.5),
+                 # Never completed, so no average. Ties sort by name.
+                 event(self.at(3), 'app.d', S.SIGNAL_EXECUTING),
+                 event(self.at(2), 'app.c', S.SIGNAL_EXECUTING)]
+        stats.backend.write(rows)
+
+        def row(task, executed, completed, errors, retries, avg):
+            return {'task': task, 'full': 'app.%s' % task,
+                    'executed': executed, 'completed': completed,
+                    'errors': errors, 'retries': retries, 'avg': avg}
+        self.assertEqual(stats.task_breakdown(), [
+            row('a', 3, 2, 1, 1, 2.0),
+            row('b', 1, 1, 0, 0, 0.5),
+            row('c', 1, 0, 0, 0, None),
+            row('d', 1, 0, 0, 0, None)])
+
+    def test_throughput(self):
+        stats = self.get_stats(flush_interval=60)
+        self.assertEqual(stats.throughput(2), {
+            S.SIGNAL_COMPLETE: [0, 0], S.SIGNAL_ERROR: [0, 0]})
+
+        stats.backend.write([
+            event(self.at(30), 'app.a', S.SIGNAL_COMPLETE),
+            event(self.at(90), 'app.a', S.SIGNAL_COMPLETE),
+            event(self.at(100), 'app.a', S.SIGNAL_EXECUTING),
+            event(self.at(150), 'app.a', S.SIGNAL_ERROR),
+            event(self.at(170), 'app.a', S.SIGNAL_ERROR),
+            event(self.at(200), 'app.a', S.SIGNAL_COMPLETE)])
+
+        # One bucket per minute, oldest first.
+        self.assertEqual(stats.throughput(3), {
+            S.SIGNAL_COMPLETE: [0, 1, 1], S.SIGNAL_ERROR: [2, 0, 0]})
+        self.assertEqual(stats.throughput(1), {
+            S.SIGNAL_COMPLETE: [1], S.SIGNAL_ERROR: [0]})
+
+    def test_recorded_signals(self):
+        # The same answers when the events arrive through the recorder.
+        stats = self.get_stats(flush_interval=60)
+        t1, t2 = self.task_a.s(), self.task_a.s()
+        self.huey._emit(S.SIGNAL_EXECUTING, t1)
+        self.huey._emit(S.SIGNAL_EXECUTING, t2)
+        self.huey._emit(S.SIGNAL_COMPLETE, t1)
+        stats._flush()
+
+        self.assertEqual([r['id'] for r in stats.inflight()], [t2.id])
+        self.assertEqual(stats.overview()['completed'], 1)
+        breakdown, = stats.task_breakdown()
+        self.assertEqual((breakdown['executed'], breakdown['completed']),
+                         (2, 1))
+
+    def test_prune_max_events(self):
+        stats = self.get_stats(flush_interval=60, max_events=5)
+        stats.backend.write([
+            event(self.at(100 - n), 'app.a', S.SIGNAL_ENQUEUED, 't%s' % n)
+            for n in range(8)])
+        stats.backend.prune(self.now)
+        self.assertEqual([r['task_id'] for r in stats.recent_events()],
+                         ['t7', 't6', 't5', 't4', 't3'])
+
+    def test_prune_retention(self):
+        stats = self.get_stats(flush_interval=60, retention_hours=1,
+                               inflight_hours=2)
+        stats.backend.write([
+            event(self.at(7300), 'app.a', S.SIGNAL_EXECUTING, 'told'),
+            event(self.at(3700), 'app.a', S.SIGNAL_EXECUTING, 'tmid'),
+            event(self.at(60), 'app.a', S.SIGNAL_EXECUTING, 'tnew')])
+        stats.backend.prune(self.now)
+
+        # Events are kept for an hour, in-flight tasks for two.
+        self.assertEqual([r['task_id'] for r in stats.recent_events()],
+                         ['tnew'])
+        self.assertEqual([r['id'] for r in stats.inflight()],
+                         ['tmid', 'tnew'])
+
+
+class TestQueries(QueryTests, StatsTestCase):
+    pass
+
+
+class TestQueriesMemory(QueryTests, MemoryStatsTestCase):
+    pass
+
+
+class TestBackendsAgree(StatsTestCase):
+    now = 1700000000.0
+
+    def events(self, n):
+        rnd = random.Random(1234)
+        tasks = ['app.%s' % name for name in ('alpha', 'beta', 'Gamma', 'pi')]
+        signals = [S.SIGNAL_ENQUEUED, S.SIGNAL_EXECUTING, S.SIGNAL_COMPLETE,
+                   S.SIGNAL_COMPLETE, S.SIGNAL_ERROR, S.SIGNAL_RETRYING]
+        rows = []
+        for i in range(n):
+            signal = rnd.choice(signals)
+            timed = signal in (S.SIGNAL_COMPLETE, S.SIGNAL_ERROR)
+            rows.append(event(
+                # Whole seconds, so that some events share a timestamp.
+                self.now - rnd.randrange(3 * 3600),
+                rnd.choice(tasks), signal, 'ID-%s' % rnd.randrange(n // 3),
+                rnd.random() * 5 if timed else None,
+                'Boom(%s)' % i if signal == S.SIGNAL_ERROR else None))
+        return rows
+
+    def test_same_answers(self):
+        rows = self.events(600)
+        sql = PeeweeBackend(self.db, 'q1')
+        mem = MemoryBackend()
+        for backend in (sql, mem):
+            for i in range(0, len(rows), 150):
+                batch = rows[i:i + 150]
+                backend.write(batch)
+
+        queries = [
+            ('window_counts', ()), ('window_counts', (900,)),
+            ('overview', ()), ('recent_events', ()), ('recent_events', (7,)),
+            ('event_signals', ()), ('event_tasks', ()), ('inflight', ()),
+            ('throughput', ()), ('throughput', (5,)),
+            ('search_events', ()),
+            ('search_events', (S.SIGNAL_ERROR,)),
+            ('search_events', (None, 'app.beta')),
+            ('search_events', (None, None, 'BOOM(1')),
+            ('search_events', (None, None, 'id-7', 10, 5)),
+            ('search_events', (None, None, 'gamma')),
+            ('search_events', (S.SIGNAL_COMPLETE, 'app.pi', 'p', 20, 20))]
+        in_mem = HueyStats(self.huey, mem)
+        in_sql = HueyStats(self.huey, sql)
+        with mock.patch('time.time', return_value=self.now):
+            for name, args in queries:
+                self.assertEqual(getattr(in_mem, name)(*args),
+                                 getattr(in_sql, name)(*args), (name, args))
+
+            # Durations are summed in a different order.
+            breakdown = in_mem.task_breakdown()
+            self.assertEqual(len(breakdown), 4)
+            for a, b in zip(breakdown, in_sql.task_breakdown()):
+                self.assertAlmostEqual(a.pop('avg'), b.pop('avg'))
+                self.assertEqual(a, b)
+        self.assertEqual(mem.read_events(), [
+            dict((key, row[key]) for key in rows[0])
+            for row in sql.read_events()])
+        self.assertEqual(mem.read_inflight(), [
+            dict((key, row[key]) for key in ('task_id', 'task', 'started'))
+            for row in sql.read_inflight()])
 
 
 @unittest.skipIf(not hasattr(os, 'register_at_fork'), 'requires fork()')
