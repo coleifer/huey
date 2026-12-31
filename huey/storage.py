@@ -412,8 +412,8 @@ class MemoryStorage(BaseStorage):
 
     def enqueued_items(self, limit=None):
         items = [data for _, _, data in sorted(self._queue)]
-        if limit:
-            items = items[:limit]
+        if limit is not None:
+            items = items[:max(limit, 0)]
         return items
 
     def flush_queue(self):
@@ -441,8 +441,8 @@ class MemoryStorage(BaseStorage):
 
     def scheduled_items(self, limit=None):
         items = [data for _, data in sorted(self._schedule)]
-        if limit:
-            items = items[:limit]
+        if limit is not None:
+            items = items[:max(limit, 0)]
         return items
 
     def flush_schedule(self):
@@ -719,6 +719,8 @@ class RedisStorage(BaseStorage):
 
     def dlq_items(self, limit=None, receipts=False):
         self._sweep(keys=self.lease_keys)
+        if limit is not None and limit <= 0:
+            return []
         stop = limit - 1 if limit else -1
         keys = self.conn.zrange(self.dlq_key, 0, stop)
         if not keys:
@@ -744,7 +746,9 @@ class RedisStorage(BaseStorage):
         return self.conn.llen(self.queue_key)
 
     def enqueued_items(self, limit=None):
-        if limit:
+        if limit is not None:
+            if limit <= 0:
+                return []
             # The next `limit` tasks to be dequeued.
             return self.conn.lrange(self.queue_key, -limit, -1)[::-1]
         return self.conn.lrange(self.queue_key, 0, -1)[::-1]
@@ -766,6 +770,8 @@ class RedisStorage(BaseStorage):
         return self.conn.zcard(self.schedule_key)
 
     def scheduled_items(self, limit=None):
+        if limit is not None and limit <= 0:
+            return []
         stop = limit - 1 if limit else -1
         return self.conn.zrange(self.schedule_key, 0, stop, withscores=False)
 
@@ -999,6 +1005,8 @@ redis.call('zadd', queue, struct.unpack('>d', item), string.sub(item, 9))"""
         return self.conn.zcard(self.queue_key)
 
     def enqueued_items(self, limit=None):
+        if limit is not None and limit <= 0:
+            return []
         items = self.conn.zrange(self.queue_key, 0, limit - 1 if limit else -1)
         return [item[8:] for item in items]  # Unprefix the data.
 
@@ -1179,7 +1187,7 @@ class SqliteStorage(BaseSqlStorage):
         params = (self.name,)
         if limit is not None:
             sql += ' limit ?'
-            params = (self.name, limit)
+            params = (self.name, max(limit, 0))
 
         return [i for i, in self.sql(sql, params, results=True)]
 
@@ -1216,7 +1224,7 @@ class SqliteStorage(BaseSqlStorage):
         params = (self.name,)
         if limit is not None:
             sql += ' limit ?'
-            params = (self.name, limit)
+            params = (self.name, max(limit, 0))
 
         return [i for i, in self.sql(sql, params, results=True)]
 
@@ -1484,7 +1492,7 @@ class PostgresStorage(BaseSqlStorage):
         params = (self.name,)
         if limit is not None:
             sql += ' limit %s'
-            params = (self.name, limit)
+            params = (self.name, max(limit, 0))
 
         return [bytes(i) for i, in self.sql(sql, params, results=True)]
 
@@ -1519,7 +1527,7 @@ class PostgresStorage(BaseSqlStorage):
         params = (self.name,)
         if limit is not None:
             sql += ' limit %s'
-            params = (self.name, limit)
+            params = (self.name, max(limit, 0))
 
         return [bytes(i) for i, in self.sql(sql, params, results=True)]
 
@@ -1644,7 +1652,10 @@ class FileStorage(BaseStorage):
     def _read_dir(self, path, limit=None):
         accum = []
         with self.lock:
-            for filename in self._get_sorted_filenames(path)[:limit]:
+            filenames = self._get_sorted_filenames(path)
+        if limit is not None:
+            filenames = filenames[:max(limit, 0)]
+        for filename in filenames:
                 with open(os.path.join(path, filename), 'rb') as fh:
                     accum.append(fh.read())
         return accum
