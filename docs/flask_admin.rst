@@ -43,6 +43,13 @@ explicitly:
 
     admin.register_panel('Huey', HueyPanel, huey, stats_db)
 
+Or use :ref:`hueystore <stats-hueystore>`:
+
+.. code-block:: python
+
+    admin.register_panel('Huey', HueyPanel, huey,
+                         backend=HueyStoreBackend(huey.storage))
+
 Registering the panel also calls :py:func:`enable_stats`, so the stats tables
 are created when the admin site starts up and the web process records any
 signals it sees (such as tasks enqueued from a request).

@@ -439,6 +439,15 @@ Options may be provided via a ``HUEY_STATS`` setting:
 
     }
 
+To store stats in :ref:`hueystore <stats-hueystore>` instead of a database:
+
+.. code-block:: python
+
+    HUEY_STATS = {'backend': 'hueystore'}
+
+In immediate mode (the default when ``DEBUG = True``) each process keeps its
+own stats in memory.
+
 .. note::
     Test runs record to the same file. If a stray ``huey-stats.db`` in your
     project is a nuisance, point ``filename`` (or ``database``) somewhere

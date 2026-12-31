@@ -20,15 +20,16 @@ class HueyPanel(AdminPanel):
     event_limit = 50
     throughput_minutes = 60
 
-    def __init__(self, admin, title, huey, db=None, **kwargs):
+    def __init__(self, admin, title, huey, db=None, backend=None, **kwargs):
         super(HueyPanel, self).__init__(admin, title)
-        db = db or getattr(getattr(admin, 'auth', None), 'db', None)
-        if db is None:
-            raise RuntimeError('No database available for huey stats; pass one '
-                               'explicitly: '
-                               'admin.register_panel("Huey", HueyPanel, huey, db)')
+        if backend is None:
+            db = db or getattr(getattr(admin, 'auth', None), 'db', None)
+            if db is None:
+                raise RuntimeError('No database available for huey stats; '
+                                   'pass one explicitly: admin.register_panel'
+                                   '("Huey", HueyPanel, huey, db)')
         self.huey = huey
-        self.stats = enable_stats(self.huey, db, **kwargs)
+        self.stats = enable_stats(self.huey, db, backend, **kwargs)
         self._install_templates(admin.app)
 
     def _install_templates(self, app):

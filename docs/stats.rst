@@ -3,13 +3,13 @@
 Task statistics
 ---------------
 
-:py:func:`enable_stats` attaches a recorder to a :py:class:`Huey` instance that
-persists task signals into a pair of `peewee <https://docs.peewee-orm.com/>`_
-tables.
+:py:func:`enable_stats` records task signals to a SQL database or to
+:ref:`hueystore <stats-hueystore>`. It powers the :ref:`Flask-Peewee admin
+panel <flask-admin>` and the :ref:`Django admin dashboard
+<django-admin-stats>`.
 
-The recorder depends only on peewee (``pip install huey[stats]``). It is the
-engine behind the :ref:`Flask-Peewee admin panel <flask-admin>` and the
-:ref:`Django admin dashboard <django-admin-stats>`.
+SQL databases require `peewee <https://docs.peewee-orm.com/>`_
+(``pip install huey[stats]``).
 
 Enabling
 ^^^^^^^^
@@ -39,6 +39,27 @@ Enabling it in additional processes (for example a web app that enqueues
 tasks) is harmless and captures the signals that occur there. Statistics are
 scoped by ``huey.name``, so several huey instances may share one database.
 
+.. _stats-hueystore:
+
+Using hueystore
+^^^^^^^^^^^^^^^
+
+Hueystore can store the statistics alongside the queue. This does not require
+a separate database:
+
+.. code-block:: python
+
+    from huey.contrib.hueystore import HueyStoreHuey
+    from huey.contrib.stats import enable_stats
+    from huey.contrib.stats.hueystore import HueyStoreBackend
+
+    huey = HueyStoreHuey('myapp')
+
+    stats = enable_stats(huey, backend=HueyStoreBackend(huey.storage))
+
+Events are kept in memory, up to the server's ``-maxevents``. Restarting the
+server or calling ``flush_all()`` clears them.
+
 Querying
 ^^^^^^^^
 
@@ -64,14 +85,17 @@ adds negligible overhead to task execution.
 API
 ^^^
 
-.. py:function:: enable_stats(huey, db[, **options])
+.. py:function:: enable_stats(huey, db=None, backend=None[, **options])
 
     Attach a stats recorder to ``huey`` and begin writing task events to
-    ``db``. Idempotent per huey instance. Returns a :py:class:`HueyStats`.
+    ``db`` or ``backend``. Idempotent per huey instance. Returns a
+    :py:class:`HueyStats`.
 
     :param huey: the :py:class:`Huey` instance to monitor.
     :param db: a peewee ``Database`` or flask-peewee ``Database`` in which the
         ``huey_event`` and ``huey_inflight`` tables live.
+    :param backend: a ``HueyStoreBackend``, instead of ``db``. The backend
+        takes ``retention_hours``, ``max_events`` and ``inflight_hours``.
     :param int retention_hours: how long to keep events, in hours (default 48).
     :param int max_events: maximum events retained per queue (default 2000).
     :param int inflight_hours: how long a task may remain in-flight before its

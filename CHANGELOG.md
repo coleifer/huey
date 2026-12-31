@@ -15,6 +15,9 @@ Changelog
 * Add `Huey.enqueue_scheduled()`, which the consumer's scheduler now calls. A
   storage that sets `schedule_enqueues` implements `enqueue_scheduled()` and
   receives the task's priority in `add_to_schedule()`.
+* Add `HueyStoreBackend`, which stores task statistics in hueystore and does
+  not require peewee. For the Django admin, set
+  `HUEY_STATS = {'backend': 'hueystore'}`.
 
 Fixes:
 
