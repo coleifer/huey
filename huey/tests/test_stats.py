@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import subprocess
@@ -16,8 +17,11 @@ except ImportError:
 from huey import signals as S
 from huey.api import RedisHuey
 from huey.contrib import stats as stats_mod
+from huey.contrib.hueystore import HueyStoreHuey
 from huey.contrib.stats import HueyStats
 from huey.contrib.stats import MemoryBackend
+from huey.contrib.stats.hueystore import FIELDS
+from huey.contrib.stats.hueystore import HueyStoreBackend
 from huey.tests.base import BaseTestCase
 from huey.tests.test_storage import REDIS_VERSION
 
@@ -26,6 +30,15 @@ if peewee is not None:
     from huey.contrib.stats.sql import HueyEvent
     from huey.contrib.stats.sql import HueyInflight
     from huey.contrib.stats.sql import PeeweeBackend
+
+
+def hueystore_has_events():
+    # The event commands are newer than hueystore itself.
+    try:
+        HueyStoreHuey().storage.cmd('ELEN', 'huey-stats-test')
+    except Exception:
+        return False
+    return True
 
 
 class BaseStatsTestCase(BaseTestCase):
@@ -75,6 +88,23 @@ class StatsTestCase(BaseStatsTestCase):
 class MemoryStatsTestCase(BaseStatsTestCase):
     def get_backend(self, **options):
         return MemoryBackend(**options)
+
+
+@unittest.skipIf(not hueystore_has_events(), 'requires hueystore with EADD')
+class HueyStoreStatsTestCase(BaseStatsTestCase):
+    def get_huey(self):
+        return HueyStoreHuey('huey-stats-test', utc=False)
+
+    def setUp(self):
+        super(HueyStoreStatsTestCase, self).setUp()
+        self.s.flush_all()
+
+    def tearDown(self):
+        super(HueyStoreStatsTestCase, self).tearDown()
+        self.s.flush_all()
+
+    def get_backend(self, **options):
+        return HueyStoreBackend(self.s, **options)
 
 
 def event(ts, task, signal, task_id='t', duration=None, error=None):
@@ -515,7 +545,8 @@ class SearchEventsTests(object):
         # A user typing "%" or "a_b" into the search box means those
         # characters, not LIKE wildcards.
         stats = self.get_stats(flush_interval=60)
-        rows = [{'ts': 100.0 + i, 'queue': self.huey.name, 'task_id': 'id%s' % i,
+        now = time.time()
+        rows = [{'ts': now + i, 'queue': self.huey.name, 'task_id': 'id%s' % i,
                  'task': task, 'signal': S.SIGNAL_ERROR, 'duration': None,
                  'error': error, 'args': None}
                 for i, (task, error) in enumerate((
@@ -552,6 +583,10 @@ class TestSearchEvents(SearchEventsTests, StatsTestCase):
 
 
 class TestSearchEventsMemory(SearchEventsTests, MemoryStatsTestCase):
+    pass
+
+
+class TestSearchEventsHueyStore(SearchEventsTests, HueyStoreStatsTestCase):
     pass
 
 
@@ -719,6 +754,141 @@ class TestQueriesMemory(QueryTests, MemoryStatsTestCase):
     pass
 
 
+class TestQueriesHueyStore(QueryTests, HueyStoreStatsTestCase):
+    def test_prune_retention(self):
+        # Nothing prunes the server. Old events are left out when read.
+        stats = self.get_stats(flush_interval=60, retention_hours=1)
+        stats.backend.write([
+            event(self.at(3700), 'app.a', S.SIGNAL_ENQUEUED, 'told'),
+            event(self.at(60), 'app.a', S.SIGNAL_ENQUEUED, 'tnew')])
+        self.assertEqual([r['task_id'] for r in stats.recent_events()],
+                         ['tnew'])
+
+    def test_inflight_expires(self):
+        stats = self.get_stats(flush_interval=60, inflight_hours=0.05 / 3600)
+        stats.backend.write([
+            event(self.at(1), 'app.a', S.SIGNAL_EXECUTING, 't1')])
+        self.assertEqual([r['id'] for r in stats.inflight()], ['t1'])
+        time.sleep(0.1)
+        self.assertEqual(stats.inflight(), [])
+
+    def test_shared(self):
+        # The consumer writes and a web process reads.
+        stats = self.get_stats(flush_interval=60)
+        reader = HueyStats(self.huey, self.get_backend())
+        for i in range(1, 4):
+            stats.backend.write([
+                event(self.at(9 - i), 'app.a', S.SIGNAL_ENQUEUED, 't%s' % i)])
+            self.assertEqual([r['task_id'] for r in reader.recent_events()],
+                             ['t%s' % n for n in range(i, 0, -1)])
+
+        self.s.flush_all()
+        self.assertEqual(reader.recent_events(), [])
+
+    def test_large_batch(self):
+        stats = self.get_stats(flush_interval=60)
+        stats.backend.write([
+            event(self.at(1), 'app.a', S.SIGNAL_ENQUEUED, 't%s' % i)
+            for i in range(2500)])
+        self.assertEqual(len(stats.backend.read_events()), 2500)
+
+
+class FakeEventLog(object):
+    """
+    Replies to EREAD as hueystore does.
+    """
+    name = 'q1'
+
+    def __init__(self):
+        self.replies = []  # Number of events in each reply.
+        self.restart()
+
+    def restart(self):
+        self.data = []
+        self.dropped = 0
+
+    def add(self, *task_ids):
+        for task_id in task_ids:
+            row = event(1700000000.0, 'app.a', S.SIGNAL_ENQUEUED, task_id)
+            data = json.dumps([row[field] for field in FIELDS])
+            self.data.append(data.encode('utf8'))
+
+    def drop(self, n):
+        self.data = self.data[n:]
+        self.dropped += n
+
+    def cmd(self, command, name, after):
+        assert (command, name) == ('EREAD', self.name)
+        data = self.data[max(0, after - self.dropped):]
+        self.replies.append(len(data))
+        return [self.dropped + len(self.data)] + data
+
+
+class TestHueyStoreReadEvents(unittest.TestCase):
+    def setUp(self):
+        self.log = FakeEventLog()
+        self.backend = HueyStoreBackend(self.log)
+        patch = mock.patch('time.time', return_value=1700000000.0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def assertEvents(self, expected, replies):
+        self.log.replies = []
+        events = self.backend.read_events()
+        # All the timestamps are equal, so this is newest-written first.
+        self.assertEqual([row['task_id'] for row in reversed(events)],
+                         expected)
+        self.assertEqual(self.log.replies, replies)
+
+    def test_reads_only_what_is_new(self):
+        self.assertEvents([], [0])
+        self.log.add('a', 'b', 'c')
+        self.assertEvents(['a', 'b', 'c'], [3])
+
+        # The last event comes back each time, to check that it is the same.
+        self.assertEvents(['a', 'b', 'c'], [1])
+        self.log.add('d', 'e')
+        self.assertEvents(['a', 'b', 'c', 'd', 'e'], [3])
+
+    def test_restart(self):
+        self.log.add('a', 'b', 'c')
+        self.assertEvents(['a', 'b', 'c'], [3])
+
+        # Fewer events than before the restart.
+        self.log.restart()
+        self.log.add('d')
+        self.assertEvents(['d'], [0, 1])
+
+        # More events than before. The numbers never went backwards.
+        self.log.add('e')
+        self.assertEvents(['d', 'e'], [2])
+        self.log.restart()
+        self.log.add('f', 'g', 'h', 'i')
+        self.assertEvents(['f', 'g', 'h', 'i'], [3, 4])
+
+    def test_flushed(self):
+        self.log.add('a', 'b', 'c')
+        self.assertEvents(['a', 'b', 'c'], [3])
+        self.log.drop(3)
+        self.assertEvents([], [0, 0])
+        self.log.add('d')
+        self.assertEvents(['d'], [1, 1])
+
+    def test_fell_behind(self):
+        self.log.add('a', 'b', 'c')
+        self.assertEvents(['a', 'b', 'c'], [3])
+        self.log.add('d', 'e', 'f')
+        self.log.drop(4)
+        self.assertEvents(['e', 'f'], [2, 2])
+
+    def test_max_events(self):
+        self.backend = HueyStoreBackend(self.log, max_events=2)
+        self.log.add('a', 'b', 'c')
+        self.assertEvents(['b', 'c'], [3])
+        self.log.add('d')
+        self.assertEvents(['c', 'd'], [2])
+
+
 class TestBackendsAgree(StatsTestCase):
     now = 1700000000.0
 
@@ -743,11 +913,37 @@ class TestBackendsAgree(StatsTestCase):
         rows = self.events(600)
         sql = PeeweeBackend(self.db, 'q1')
         mem = MemoryBackend()
-        for backend in (sql, mem):
+        self.write(rows, sql, mem)
+        self.assertSameAnswers(mem, sql)
+        self.assertEqual(mem.read_events(), [
+            dict((key, row[key]) for key in rows[0])
+            for row in sql.read_events()])
+        self.assertEqual(mem.read_inflight(), [
+            dict((key, row[key]) for key in ('task_id', 'task', 'started'))
+            for row in sql.read_inflight()])
+
+    @unittest.skipIf(not hueystore_has_events(),
+                     'requires hueystore with EADD')
+    def test_same_answers_hueystore(self):
+        storage = HueyStoreHuey('huey-stats-test').storage
+        storage.flush_all()
+        self.addCleanup(storage.flush_all)
+        rows = self.events(600)
+        mem = MemoryBackend()
+        store = HueyStoreBackend(storage)
+        self.write(rows, mem, store)
+        self.assertSameAnswers(store, mem)
+        with mock.patch('time.time', return_value=self.now):
+            self.assertEqual(store.read_events(), mem.read_events())
+        self.assertEqual(store.read_inflight(), mem.read_inflight())
+
+    def write(self, rows, *backends):
+        for backend in backends:
             for i in range(0, len(rows), 150):
                 batch = rows[i:i + 150]
                 backend.write(batch)
 
+    def assertSameAnswers(self, a_backend, b_backend):
         queries = [
             ('window_counts', ()), ('window_counts', (900,)),
             ('overview', ()), ('recent_events', ()), ('recent_events', (7,)),
@@ -760,25 +956,19 @@ class TestBackendsAgree(StatsTestCase):
             ('search_events', (None, None, 'id-7', 10, 5)),
             ('search_events', (None, None, 'gamma')),
             ('search_events', (S.SIGNAL_COMPLETE, 'app.pi', 'p', 20, 20))]
-        in_mem = HueyStats(self.huey, mem)
-        in_sql = HueyStats(self.huey, sql)
+        a_stats = HueyStats(self.huey, a_backend)
+        b_stats = HueyStats(self.huey, b_backend)
         with mock.patch('time.time', return_value=self.now):
             for name, args in queries:
-                self.assertEqual(getattr(in_mem, name)(*args),
-                                 getattr(in_sql, name)(*args), (name, args))
+                self.assertEqual(getattr(a_stats, name)(*args),
+                                 getattr(b_stats, name)(*args), (name, args))
 
             # Durations are summed in a different order.
-            breakdown = in_mem.task_breakdown()
+            breakdown = a_stats.task_breakdown()
             self.assertEqual(len(breakdown), 4)
-            for a, b in zip(breakdown, in_sql.task_breakdown()):
+            for a, b in zip(breakdown, b_stats.task_breakdown()):
                 self.assertAlmostEqual(a.pop('avg'), b.pop('avg'))
                 self.assertEqual(a, b)
-        self.assertEqual(mem.read_events(), [
-            dict((key, row[key]) for key in rows[0])
-            for row in sql.read_events()])
-        self.assertEqual(mem.read_inflight(), [
-            dict((key, row[key]) for key in ('task_id', 'task', 'started'))
-            for row in sql.read_inflight()])
 
 
 @unittest.skipIf(not hasattr(os, 'register_at_fork'), 'requires fork()')
