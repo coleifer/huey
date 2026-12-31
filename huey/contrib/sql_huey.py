@@ -158,7 +158,7 @@ class SqlStorage(BaseStorage):
         query = self.tasks(self.Task.data).order_by(self.Task.priority.desc(),
                                                     self.Task.id)
         if limit is not None:
-            query = query.limit(limit)
+            query = query.limit(max(limit, 0))
         return list(map(operator.itemgetter(0), query.tuples()))
 
     def flush_queue(self):
@@ -198,8 +198,8 @@ class SqlStorage(BaseStorage):
         tasks = (self.schedule(self.Schedule.data)
                  .order_by(self.Schedule.timestamp)
                  .tuples())
-        if limit:
-            tasks = tasks.limit(limit)
+        if limit is not None:
+            tasks = tasks.limit(max(limit, 0))
         return list(map(operator.itemgetter(0), tasks))
 
     def flush_schedule(self):
