@@ -1,7 +1,11 @@
 Changelog
 =========
 
-## Master
+## master
+
+[View commits](https://github.com/coleifer/huey/compare/3.6.1...master)
+
+## 3.6.1
 
 * Add leases and a dead-letter queue to the redis storages, using the same APIs
   as hueystore. Specify `acks=True` to enable. A task whose worker dies is
@@ -30,7 +34,7 @@ Fixes:
 * Fix `lock_task()` with a `ttl` releasing a lock held by another task, if the
   `ttl` expired while the task was running, #941.
 
-[View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
+[View commits](https://github.com/coleifer/huey/compare/3.6.0...3.6.1)
 
 ## 3.6.0
 
