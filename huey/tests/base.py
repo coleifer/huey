@@ -6,6 +6,7 @@ import unittest
 from huey.api import MemoryHuey
 from huey.consumer import Consumer
 from huey.exceptions import TaskException
+from huey.storage import MemoryStorage
 
 
 class NullHandler(logging.Handler):
@@ -17,6 +18,29 @@ logger.addHandler(NullHandler())
 
 SLOW_TESTS = bool(os.environ.get('HUEY_SLOW_TESTS'))
 CI = bool(os.environ.get('HUEY_CI'))
+
+
+class ScheduleEnqueuesStorage(MemoryStorage):
+    # Enqueues its own due tasks, as hueystore does.
+    schedule_enqueues = True
+
+    def __init__(self, *args, **kwargs):
+        super(ScheduleEnqueuesStorage, self).__init__(*args, **kwargs)
+        self._priorities = {}
+
+    def add_to_schedule(self, data, ts, priority=None):
+        self._priorities[data] = priority
+        super(ScheduleEnqueuesStorage, self).add_to_schedule(data, ts)
+
+    def enqueue_scheduled(self, ts):
+        items = self.read_schedule(ts)
+        for data in items:
+            self.enqueue(data, self._priorities.pop(data))
+        return items
+
+
+class ScheduleEnqueuesHuey(MemoryHuey):
+    storage_class = ScheduleEnqueuesStorage
 
 
 class BaseTestCase(unittest.TestCase):

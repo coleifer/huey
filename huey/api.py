@@ -722,9 +722,14 @@ class Huey(object):
         return False
 
     def add_schedule(self, task):
-        data = self.serialize_task(task)
         eta = task.eta or datetime.datetime.fromtimestamp(0)
-        self.storage.add_to_schedule(data, eta)
+        if self.storage.schedule_enqueues:
+            # The storage moves the task into the queue.
+            task.resolve_expires(self.utc, eta)
+            self.storage.add_to_schedule(self.serialize_task(task), eta,
+                                         task.priority)
+        else:
+            self.storage.add_to_schedule(self.serialize_task(task), eta)
         logger.info('Added task %s to schedule, eta %s', task.id, eta)
         self._emit(S.SIGNAL_SCHEDULED, task)
 
@@ -732,6 +737,30 @@ class Huey(object):
         if timestamp is None:
             timestamp = self._get_timestamp()
         return self._deserialize_all(self.storage.read_schedule(timestamp))
+
+    def enqueue_scheduled(self, timestamp=None):
+        if timestamp is None:
+            timestamp = self._get_timestamp()
+
+        if self.storage.schedule_enqueues:
+            # The tasks are already on the queue. Only the signal is left.
+            data = self.storage.enqueue_scheduled(timestamp)
+            tasks = self._deserialize_all(data)
+            for task in tasks:
+                self._emit(S.SIGNAL_ENQUEUED, task)
+            return tasks
+
+        # read_schedule() has removed these tasks from the schedule, so one
+        # that fails to enqueue must not take the rest with it.
+        accum = []
+        for task in self.read_schedule(timestamp):
+            try:
+                self.enqueue(task)
+            except Exception:
+                logger.exception('Error enqueueing %s.', task)
+            else:
+                accum.append(task)
+        return accum
 
     def _deserialize_all(self, messages):
         accum = []
@@ -886,9 +915,10 @@ class Task(object):
     def create_id(self):
         return str(uuid.uuid4())
 
-    def resolve_expires(self, utc=True):
+    def resolve_expires(self, utc=True, start=None):
         if self.expires:
-            self.expires_resolved = normalize_expire_time(self.expires, utc)
+            self.expires_resolved = normalize_expire_time(self.expires, utc,
+                                                          start)
         return self.expires_resolved
 
     @property

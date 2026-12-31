@@ -19,6 +19,7 @@ def ttl_to_ms(ttl):
 
 class HueyStoreStorage(BaseStorage):
     redis_client = Redis
+    schedule_enqueues = True
 
     def __init__(self, name='huey', blocking=True, acks=False, result_ttl=None,
                  read_timeout=1, lease_timeout=None, connection_pool=None,
@@ -112,11 +113,14 @@ class HueyStoreStorage(BaseStorage):
     def flush_queue(self):
         self.cmd('QFLUSH', self.name)
 
-    def add_to_schedule(self, data, ts):
-        self.cmd('SADD', self.name, self.convert_ts(ts), data)
+    def add_to_schedule(self, data, ts, priority=None):
+        self.cmd('SADD', self.name, self.convert_ts(ts), data, priority or 0)
 
     def read_schedule(self, ts):
         return self.cmd('SREAD', self.name, self.convert_ts(ts))
+
+    def enqueue_scheduled(self, ts):
+        return self.cmd('SENQ', self.name, self.convert_ts(ts))
 
     def schedule_size(self):
         return self.cmd('SLEN', self.name)

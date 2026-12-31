@@ -3,6 +3,21 @@ Changelog
 
 ## Master
 
+* Add leases and a dead-letter queue to the redis storages, using the same APIs
+  as hueystore. Specify `acks=True` to enable. A task whose worker dies is
+  moved to the dead-letter queue instead of being lost. Requires Redis 5.0.
+* Show the dead-letter queue in the Django and Flask-Peewee admins, with
+  controls to requeue or discard tasks.
+* hueystore enqueues scheduled tasks atomically. Previously a consumer that 
+  died between reading the schedule and enqueueing lost the tasks it had read. 
+  NB with hueystore, a relative `expires` on a scheduled task now counts from
+  the task's `eta` instead of the time the scheduler enqueues it.
+* Add `Huey.enqueue_scheduled()`, which the consumer's scheduler now calls. A
+  storage that sets `schedule_enqueues` implements `enqueue_scheduled()` and
+  receives the task's priority in `add_to_schedule()`.
+
+Fixes:
+
 * Preserve microseconds when normalizing an `eta`, `expires` or `revoke_until`
   datetime. Previously a task could run up to a second early, #937.
 * Fix `FileStorage` reading and flushing data without holding the lock, which
@@ -11,11 +26,6 @@ Changelog
   for the next task in its pipeline or its chord is treated as failed, #940.
 * Fix `lock_task()` with a `ttl` releasing a lock held by another task, if the
   `ttl` expired while the task was running, #941.
-* Add leases and a dead-letter queue to the redis storages, using the same APIs
-  as hueystore. Specify `acks=True` to enable. A task whose worker dies is
-  moved to the dead-letter queue instead of being lost. Requires Redis 5.0.
-* Show the dead-letter queue in the Django and Flask-Peewee admins, with
-  controls to requeue or discard tasks.
 
 [View commits](https://github.com/coleifer/huey/compare/3.6.0...master)
 

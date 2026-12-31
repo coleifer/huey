@@ -26,7 +26,9 @@ from huey.exceptions import TaskException
 from huey.exceptions import TaskLockedException
 from huey.exceptions import TaskTimeout
 from huey.serializer import SignedSerializer
+from huey.signals import SIGNAL_ENQUEUED
 from huey.tests.base import BaseTestCase
+from huey.tests.base import ScheduleEnqueuesHuey
 from huey.utils import Error
 from huey.utils import SKIPPED
 
@@ -1424,6 +1426,63 @@ class TestQueue(BaseTestCase):
 
         # Everything is cleared out.
         self.assertEqual(len(self.huey), 0)
+
+    def schedule_three(self):
+        # Two tasks due at the returned timestamp, and one due a second later.
+        @self.huey.task()
+        def task_a(n):
+            return n
+
+        server_time = datetime.datetime(2000, 1, 1)
+        timestamp = datetime.datetime(2000, 1, 2, 3, 4, 5)
+        second = datetime.timedelta(seconds=1)
+
+        results = [task_a.schedule((-1,), eta=(timestamp - second)),
+                   task_a.schedule((0,), eta=timestamp),
+                   task_a.schedule((1,), eta=(timestamp + second))]
+        for _ in results:
+            self.huey.execute(self.huey.dequeue(), timestamp=server_time)
+        self.assertEqual(self.huey.scheduled_count(), 3)
+        self.assertEqual(len(self.huey), 0)
+        return timestamp, [r.id for r in results]
+
+    def test_enqueue_scheduled(self):
+        timestamp, (idn1, id0, idp1) = self.schedule_three()
+
+        enqueued = []
+        @self.huey.signal(SIGNAL_ENQUEUED)
+        def on_enqueued(signal, task):
+            enqueued.append(task.id)
+
+        # Two tasks are due. They move from the schedule to the queue.
+        tasks = self.huey.enqueue_scheduled(timestamp)
+        self.assertEqual([t.id for t in tasks], [idn1, id0])
+        self.assertEqual(enqueued, [idn1, id0])
+        self.assertEqual(len(self.huey), 2)
+        self.assertEqual(self.huey.scheduled_count(), 1)
+
+        self.assertEqual(self.huey.enqueue_scheduled(timestamp), [])
+        self.assertEqual(len(self.huey), 2)
+        self.assertEqual([t.id for t in self.huey.pending()], [idn1, id0])
+
+    def test_enqueue_scheduled_error(self):
+        timestamp, (idn1, id0, idp1) = self.schedule_three()
+        second = datetime.timedelta(seconds=1)
+
+        # A task that cannot be enqueued does not take the rest with it.
+        enqueue = self.huey.storage.enqueue
+        outcomes = [OSError('storage is down'), None, None]
+        def flaky(data, priority=None):
+            outcome = outcomes.pop(0)
+            if outcome is not None:
+                raise outcome
+            return enqueue(data, priority)
+
+        with mock.patch.object(self.huey.storage, 'enqueue', flaky):
+            tasks = self.huey.enqueue_scheduled(timestamp + second)
+        self.assertEqual([t.id for t in tasks], [id0, idp1])
+        self.assertEqual([t.id for t in self.huey.pending()], [id0, idp1])
+        self.assertEqual(self.huey.scheduled_count(), 0)
         self.assertEqual(self.huey.result_count(), 0)
         self.assertEqual(self.huey.scheduled_count(), 0)
 
@@ -3380,3 +3439,90 @@ class TestCustomErrorMetadata(BaseTestCase):
 
         self.assertEqual(self.huey.result_count(), 0)
         self.assertEqual(len(self.huey), 0)
+
+
+class TestScheduleEnqueues(BaseTestCase):
+    # The storage enqueues its own due tasks, so they never pass through
+    # Huey.enqueue() on the way from the schedule to the queue.
+    def get_huey(self):
+        return ScheduleEnqueuesHuey(utc=False)
+
+    def setUp(self):
+        super(TestScheduleEnqueues, self).setUp()
+
+        @self.huey.task()
+        def task_a(n):
+            return n + 1
+        self.task_a = task_a
+
+        self.now = datetime.datetime.now()
+
+    def seconds(self, n):
+        return self.now + datetime.timedelta(seconds=n)
+
+    def test_enqueue_scheduled(self):
+        r1 = self.task_a.schedule((1,), eta=self.seconds(59))
+        r2 = self.task_a.schedule((2,), eta=self.seconds(60), priority=5)
+        r3 = self.task_a.schedule((3,), eta=self.seconds(120))
+        for _ in range(3):
+            self.assertTrue(self.execute_next() is None)
+        self.assertEqual(self.huey.scheduled_count(), 3)
+
+        enqueued = []
+        @self.huey.signal(SIGNAL_ENQUEUED)
+        def on_enqueued(signal, task):
+            enqueued.append(task.id)
+
+        # Each due task is announced once and queued once.
+        tasks = self.huey.enqueue_scheduled(self.seconds(60))
+        self.assertEqual([t.id for t in tasks], [r1.id, r2.id])
+        self.assertEqual(enqueued, [r1.id, r2.id])
+        self.assertEqual(len(self.huey), 2)
+        self.assertEqual(self.huey.scheduled_count(), 1)
+
+        # The storage was given the priority along with the task.
+        self.assertEqual(self.huey.dequeue().id, r2.id)
+        self.assertEqual(self.huey.dequeue().id, r1.id)
+
+        self.assertEqual(self.huey.enqueue_scheduled(self.seconds(60)), [])
+        self.assertEqual(len(self.huey), 0)
+
+    def test_expires_counts_from_eta(self):
+        self.task_a.schedule((1,), eta=self.seconds(60), expires=5)
+        self.task_a.schedule((2,), eta=self.seconds(60), expires=5)
+        for _ in range(2):
+            self.assertTrue(self.execute_next() is None)
+
+        self.huey.enqueue_scheduled(self.seconds(60))
+        t1, t2 = sorted([self.huey.dequeue(), self.huey.dequeue()],
+                        key=lambda task: task.args)
+        for task in (t1, t2):
+            self.assertEqual(task.expires, 5)
+            self.assertEqual(task.expires_resolved, self.seconds(65))
+
+        # Good for 5 seconds after the eta, then expired.
+        self.assertEqual(self.huey.execute(t1, self.seconds(64)), 2)
+        self.assertTrue(self.huey.execute(t2, self.seconds(66)) is None)
+        self.assertEqual(self.huey.result_count(), 1)
+
+    def test_expires_datetime(self):
+        # An absolute expiration does not depend on the eta.
+        self.task_a.schedule((1,), eta=self.seconds(60),
+                             expires=self.seconds(90))
+        self.assertTrue(self.execute_next() is None)
+
+        self.huey.enqueue_scheduled(self.seconds(60))
+        task = self.huey.dequeue()
+        self.assertEqual(task.expires_resolved, self.seconds(90))
+
+    def test_expires_eta_passed(self):
+        # When the eta has passed, the expiration counts from now.
+        task = self.task_a.s(1)
+        task.eta = self.seconds(-60)
+        task.expires = 5
+        self.huey.add_schedule(task)
+
+        resolved = task.expires_resolved
+        self.assertTrue(self.seconds(5) <= resolved)
+        self.assertTrue(resolved <= datetime.datetime.now() +
+                        datetime.timedelta(seconds=5))

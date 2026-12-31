@@ -64,7 +64,7 @@ class ValkeyGlideStorage(RedisStorage):
     def dequeue(self):
         return self.conn.rpop(self.queue_key)
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         data = base64.b64encode(data).decode('utf8')
         self.conn.zadd(self.schedule_key, {data: self.convert_ts(ts)})
 

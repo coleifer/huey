@@ -1150,6 +1150,49 @@ class TestHueyStoreStorage(StorageTests, BaseTestCase):
     def get_huey(self):
         return HueyStoreHuey(utc=False)
 
+    def test_enqueue_scheduled(self):
+        timestamp = datetime.datetime(2000, 1, 2, 3, 4, 5)
+        second = datetime.timedelta(seconds=1)
+        self.s.add_to_schedule(b'n1', timestamp - second, 1)
+        self.s.add_to_schedule(b'p0', timestamp, 5)
+        self.s.add_to_schedule(b'x0', timestamp)
+        self.s.add_to_schedule(b'p1', timestamp + second, 9)
+
+        # Due tasks come back in schedule order and are queued by priority.
+        self.assertEqual(self.s.enqueue_scheduled(timestamp),
+                         [b'n1', b'p0', b'x0'])
+        self.assertEqual(self.s.enqueued_items(), [b'p0', b'n1', b'x0'])
+        self.assertEqual(self.s.scheduled_items(), [b'p1'])
+
+        self.assertEqual(self.s.enqueue_scheduled(timestamp), [])
+        self.assertEqual(self.s.queue_size(), 3)
+
+    def test_schedule_task(self):
+        @self.huey.task()
+        def task_a(n):
+            return n + 1
+
+        now = datetime.datetime.now()
+        seconds = lambda s: now + datetime.timedelta(seconds=s)
+
+        r1 = task_a.schedule((1,), eta=seconds(59), expires=5)
+        r2 = task_a.schedule((2,), eta=seconds(60), priority=5)
+        for _ in range(2):
+            self.assertTrue(self.execute_next() is None)
+        self.assertEqual(self.huey.scheduled_count(), 2)
+
+        tasks = self.huey.enqueue_scheduled(seconds(60))
+        self.assertEqual([t.id for t in tasks], [r1.id, r2.id])
+        self.assertEqual(self.huey.scheduled_count(), 0)
+        self.assertEqual(len(self.huey), 2)
+
+        # The priority went to the server, and the expiration counts from
+        # the eta.
+        t2 = self.huey.dequeue()
+        t1 = self.huey.dequeue()
+        self.assertEqual((t2.id, t1.id), (r2.id, r1.id))
+        self.assertEqual(self.huey.execute(t1, seconds(63)), 2)
+
 @unittest.skipIf(not hueystore_running(), 'hueystore server not running')
 class TestHueyStoreStorageAcks(AckTests, BaseTestCase):
     def get_huey(self, **kwargs):

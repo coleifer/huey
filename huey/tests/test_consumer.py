@@ -24,6 +24,7 @@ from huey.signals import SIGNAL_COMPLETE
 from huey.signals import SIGNAL_ERROR
 from huey.signals import SIGNAL_INTERRUPTED
 from huey.tests.base import BaseTestCase
+from huey.tests.base import ScheduleEnqueuesHuey
 from huey.tests.base import slow_test
 
 
@@ -193,6 +194,12 @@ class TestConsumerIntegration(BaseTestCase):
         scheduler.loop(datetime.datetime(2000, 1, 1, 0, 0))
         self.assertEqual(len(self.huey), 0)
         self.assertTrue(scheduler._next_periodic > time.monotonic())
+
+
+class TestConsumerScheduleEnqueues(TestConsumerIntegration):
+    # The same behavior, on a storage that enqueues its own due tasks.
+    def get_huey(self):
+        return ScheduleEnqueuesHuey(utc=False)
 
 
 class TestConsumerConfig(BaseTestCase):

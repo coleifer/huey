@@ -183,16 +183,12 @@ class Scheduler(BaseProcess):
             return
 
         try:
-            task_list = self.huey.read_schedule(now)
+            task_list = self.huey.enqueue_scheduled(now)
         except Exception:
-            self._logger.exception('Error reading schedule.')
+            self._logger.exception('Error enqueueing scheduled tasks.')
         else:
             for task in task_list:
-                self._logger.debug('Enqueueing %s', task)
-                try:
-                    self.huey.enqueue(task)
-                except Exception:
-                    self._logger.exception('Error enqueueing %s.', task)
+                self._logger.debug('Enqueued %s', task)
 
         if self.periodic and self._next_periodic <= time.monotonic():
             # Skip checks missed during a stall (e.g. suspend) to avoid dupes.

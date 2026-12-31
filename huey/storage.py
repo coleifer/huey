@@ -38,6 +38,7 @@ class BaseStorage(object):
     """
     blocking = False  # Does dequeue() block until ready, or should we poll?
     priority = True
+    schedule_enqueues = False  # Does the storage enqueue its own due tasks?
 
     def __init__(self, name='huey', **storage_kwargs):
         self.name = name
@@ -150,13 +151,14 @@ class BaseStorage(object):
         """
         raise NotImplementedError
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         """
         Add the given task data to the schedule, to be executed at the given
         timestamp.
 
         :param bytes data: Task data.
         :param datetime ts: Timestamp at which task should be executed.
+        :param float priority: Task priority when enqueued.
         :return: No return value.
         """
         raise NotImplementedError
@@ -170,6 +172,18 @@ class BaseStorage(object):
         :param datetime ts: Timestamp
         :return: List containing task data for tasks which should be executed
                  at or before the given timestamp.
+        """
+        raise NotImplementedError
+
+    def enqueue_scheduled(self, ts):
+        """
+        Move all tasks that should be executed at or before the given
+        timestamp from the schedule onto the queue, in one step. Used in place
+        of read_schedule() when ``schedule_enqueues`` is set, in which case
+        add_to_schedule() also accepts the task's ``priority``.
+
+        :param datetime ts: Timestamp
+        :return: List containing task data for the tasks that were enqueued.
         """
         raise NotImplementedError
 
@@ -364,7 +378,7 @@ class BlackHoleStorage(BaseStorage):
     def queue_size(self): return 0
     def enqueued_items(self, limit=None): return []
     def flush_queue(self): pass
-    def add_to_schedule(self, data, ts): pass
+    def add_to_schedule(self, data, ts, priority=None): pass
     def read_schedule(self, ts): return []
     def schedule_size(self): return 0
     def scheduled_items(self, limit=None): return []
@@ -419,7 +433,7 @@ class MemoryStorage(BaseStorage):
     def flush_queue(self):
         self._queue = []
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         with self._lock:
             heapq.heappush(self._schedule, (ts, data))
 
@@ -752,7 +766,7 @@ class RedisStorage(BaseStorage):
     def flush_queue(self):
         self.conn.delete(self.queue_key)
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         self.conn.zadd(self.schedule_key, {data: self.convert_ts(ts)})
 
     def read_schedule(self, ts):
@@ -1186,7 +1200,7 @@ class SqliteStorage(BaseSqlStorage):
     def flush_queue(self):
         self.sql('delete from task where queue=?', (self.name,), commit=True)
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         params = (self.name, self.to_blob(data), ts.timestamp())
         self.sql('insert into schedule (queue, data, timestamp) '
                  'values (?, ?, ?)', params, commit=True)
@@ -1492,7 +1506,7 @@ class PostgresStorage(BaseSqlStorage):
         self.sql('delete from {} where queue = %s'.format(self.table_task),
                  (self.name,))
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         self.sql('insert into {} (queue, data, timestamp) '
                  'values (%s, %s, %s)'.format(self.table_schedule),
                  (self.name, data, ts.timestamp()))
@@ -1707,7 +1721,7 @@ class FileStorage(BaseStorage):
         ts = time.mktime(ts.timetuple()) + (ts.microsecond * 1e-6)
         return '%012x' % int(ts * 1000)
 
-    def add_to_schedule(self, data, ts):
+    def add_to_schedule(self, data, ts, priority=None):
         with self.lock:
             if not os.path.exists(self.schedule_path):
                 os.makedirs(self.schedule_path)

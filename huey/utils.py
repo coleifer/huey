@@ -66,10 +66,17 @@ def to_utc(dt):
     return dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
 
-def normalize_expire_time(expires, utc=True):
+def normalize_expire_time(expires, utc=True, start=None):
     if isinstance(expires, datetime.datetime):
         return normalize_time(eta=expires, utc=utc)
-    return normalize_time(delay=expires, utc=utc)
+    elif start is None:
+        return normalize_time(delay=expires, utc=utc)
+
+    # A delay counts from start, unless start has already passed.
+    now = utcnow() if utc else datetime.datetime.now()
+    if not isinstance(expires, datetime.timedelta):
+        expires = datetime.timedelta(seconds=expires)
+    return max(start, now) + expires
 
 
 def normalize_time(eta=None, delay=None, utc=True):
