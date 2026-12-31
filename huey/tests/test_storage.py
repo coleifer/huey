@@ -104,6 +104,9 @@ class StorageTests(object):
 
         # A limit returns exactly the next-N items to be dequeued.
         self.assertEqual(self.s.enqueued_items(2), [b'item-0', b'item-1'])
+        # A zero or negative limit returns no items.
+        self.assertEqual(self.s.enqueued_items(0), [])
+        self.assertEqual(self.s.enqueued_items(-1), [])
 
         # Remove two items (this API is not used, but we'll test it anyways).
         self.assertEqual(self.s.dequeue(), b'item-0')
@@ -136,6 +139,8 @@ class StorageTests(object):
 
         # A limit returns exactly limit items, soonest first.
         self.assertEqual(self.s.scheduled_items(2), [b'n1', b'p0'])
+        self.assertEqual(self.s.scheduled_items(0), [])
+        self.assertEqual(self.s.scheduled_items(-1), [])
 
         # Read from the schedule up-to the "p0" timestamp.
         sched = self.s.read_schedule(timestamp)
@@ -326,6 +331,9 @@ class AckTests(object):
         self.assertEqual(self.s.dlq_size(), 3)
         self.assertEqual(self.s.dlq_items(), [b't1', b't2', b't3'])
         self.assertEqual(self.s.dlq_items(2), [b't1', b't2'])
+        self.assertEqual(self.s.dlq_items(0), [])
+        self.assertEqual(self.s.dlq_items(-1), [])
+        self.assertEqual(self.s.dlq_items(0, receipts=True), [])
 
         self.assertEqual(self.s.dlq_requeue(2), 2)
         self.assertEqual(self.s.queue_size(), 2)
