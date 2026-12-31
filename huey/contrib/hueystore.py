@@ -107,6 +107,8 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('QLEN', self.name)
 
     def enqueued_items(self, limit=None):
+        if limit is not None and limit <= 0:
+            return []
         return self.cmd('QITEMS', self.name, limit or 0)
 
     def flush_queue(self):
@@ -122,6 +124,8 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('SLEN', self.name)
 
     def scheduled_items(self, limit=None):
+        if limit is not None and limit <= 0:
+            return []
         return self.cmd('SITEMS', self.name, limit or 0)
 
     def flush_schedule(self):
@@ -186,6 +190,8 @@ class HueyStoreStorage(BaseStorage):
         return self.cmd('DLQLEN', self.name)
 
     def dlq_items(self, limit=None, receipts=False):
+        if limit is not None and limit <= 0:
+            return []
         if not receipts:
             return self.cmd('DLQITEMS', self.name, limit or 0)
         items = self.cmd('DLQITEMS', self.name, limit or 0, 1)
