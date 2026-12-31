@@ -1,5 +1,7 @@
 import os
 import random
+import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -13,19 +15,19 @@ except ImportError:
 
 from huey import signals as S
 from huey.api import RedisHuey
+from huey.contrib import stats as stats_mod
+from huey.contrib.stats import HueyStats
+from huey.contrib.stats import MemoryBackend
 from huey.tests.base import BaseTestCase
 from huey.tests.test_storage import REDIS_VERSION
 
 if peewee is not None:
-    from huey.contrib import stats as stats_mod
-    from huey.contrib.stats import HueyEvent
-    from huey.contrib.stats import HueyInflight
-    from huey.contrib.stats import HueyStats
-    from huey.contrib.stats import MemoryBackend
-    from huey.contrib.stats import PeeweeBackend
+    from huey.contrib.stats import sql as sql_mod
+    from huey.contrib.stats.sql import HueyEvent
+    from huey.contrib.stats.sql import HueyInflight
+    from huey.contrib.stats.sql import PeeweeBackend
 
 
-@unittest.skipIf(peewee is None, 'requires peewee')
 class BaseStatsTestCase(BaseTestCase):
     def setUp(self):
         super(BaseStatsTestCase, self).setUp()
@@ -50,6 +52,7 @@ class BaseStatsTestCase(BaseTestCase):
         return self.stats
 
 
+@unittest.skipIf(peewee is None, 'requires peewee')
 class StatsTestCase(BaseStatsTestCase):
     db_file = '/tmp/huey-stats.db'
 
@@ -58,7 +61,7 @@ class StatsTestCase(BaseStatsTestCase):
         if os.path.exists(self.db_file):
             os.unlink(self.db_file)
         self.db = peewee.SqliteDatabase(self.db_file)
-        stats_mod.database.initialize(self.db)
+        sql_mod.database.initialize(self.db)
 
     def tearDown(self):
         super(StatsTestCase, self).tearDown()
@@ -77,6 +80,40 @@ class MemoryStatsTestCase(BaseStatsTestCase):
 def event(ts, task, signal, task_id='t', duration=None, error=None):
     return {'ts': ts, 'task_id': task_id, 'task': task, 'signal': signal,
             'duration': duration, 'error': error, 'args': None}
+
+
+class TestPeeweeOptional(unittest.TestCase):
+    def test_stats_without_peewee(self):
+        # A None entry makes "import peewee" fail in the child process.
+        code = '''
+import sys
+sys.modules['peewee'] = None
+
+from huey import MemoryHuey
+from huey.contrib.stats import MemoryBackend, enable_stats
+
+huey = MemoryHuey()
+stats = enable_stats(huey, backend=MemoryBackend(), flush_interval=60)
+
+@huey.task()
+def add(a, b):
+    return a + b
+
+add(1, 2)
+huey.execute(huey.dequeue())
+stats.close()
+assert stats.overview()['completed'] == 1
+
+# Only the peewee backend needs peewee.
+try:
+    enable_stats(MemoryHuey(), db=object())
+except ImportError:
+    sys.exit(0)
+sys.exit(1)
+'''
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+        self.assertEqual(subprocess.call([sys.executable, '-c', code],
+                                         env=env), 0)
 
 
 class TestStatsInit(StatsTestCase):
@@ -126,14 +163,14 @@ class TestResolveDb(StatsTestCase):
     def test_proxy_unwrap(self):
         proxy = peewee.DatabaseProxy()
         proxy.initialize(self.db)
-        self.assertTrue(stats_mod._resolve_db(proxy) is self.db)
+        self.assertTrue(sql_mod._resolve_db(proxy) is self.db)
 
         class Wrapper(object):
             database = proxy
-        self.assertTrue(stats_mod._resolve_db(Wrapper()) is self.db)
+        self.assertTrue(sql_mod._resolve_db(Wrapper()) is self.db)
 
-        self.assertRaises(TypeError, stats_mod._resolve_db, object())
-        self.assertRaises(TypeError, stats_mod._resolve_db,
+        self.assertRaises(TypeError, sql_mod._resolve_db, object())
+        self.assertRaises(TypeError, sql_mod._resolve_db,
                           peewee.DatabaseProxy())
 
 
