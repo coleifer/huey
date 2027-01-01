@@ -1872,6 +1872,34 @@ class TestGroupPrimitive(BaseTestCase):
         self.assertEqual(len(error_state), 1)
         self.assertTrue('TestError' in error_state[0])
 
+    def test_group_error_task_instance(self):
+        # A task instance passed to group.error() is copied per member,
+        # so the extra args are appended once, not once per member, and
+        # each handler gets its own task id.
+        error_state = []
+
+        @self.huey.task()
+        def task_a(n):
+            raise TestError(n)
+
+        @self.huey.task()
+        def on_err(tag, exc):
+            error_state.append((tag, repr(exc)))
+
+        g = group([task_a.s(1), task_a.s(2), task_a.s(3)])
+        g.error(on_err.s(), 'tag')
+        self.assertEqual([t.on_error.args for t in g.tasks],
+                         [('tag',)] * 3)
+        self.assertEqual(len(set(t.on_error.id for t in g.tasks)), 3)
+
+        self.huey.enqueue(g)
+        while len(self.huey):
+            self.execute_next()
+
+        self.assertEqual(error_state, [('tag', 'TestError(1)'),
+                                       ('tag', 'TestError(2)'),
+                                       ('tag', 'TestError(3)')])
+
     def test_group_error_chaining(self):
         # group.error() returns self, enabling .then() chaining.
         @self.huey.task()

@@ -955,6 +955,26 @@ def _signature(task, args=(), kwargs=None):
     return task
 
 
+def _copy_task(task):
+    # A fresh copy (new id) of a task and its on_complete/on_error chain,
+    # so the same task instance can be attached to several pipelines
+    # without the copies sharing args, kwargs or result ids.
+    copied = copy.copy(task)
+    copied.id = task.create_id()
+    copied.revoke_id = 'r:%s' % copied.id
+    copied.kwargs = dict(task.kwargs)
+    copied.receipt = None
+    if task.on_complete is not None:
+        copied.on_complete = _copy_task(task.on_complete)
+    if task.on_error is not None:
+        copied.on_error = _copy_task(task.on_error)
+    if task.chord_config is not None:
+        cc = task.chord_config
+        copied.chord_config = ChordConfig(
+            cc.cid, cc.size, cc.idx, _copy_task(cc.callback))
+    return copied
+
+
 class PeriodicTask(Task):
     def validate_datetime(self, timestamp):
         return False
@@ -1199,7 +1219,13 @@ class group(object):
 
     def error(self, *args, **kwargs):
         for task in self.tasks:
-            task.error(*args, **kwargs)
+            if args and isinstance(args[0], Task):
+                # Each member needs its own copy of the handler: sharing
+                # one instance would append the extra args once per
+                # member and give every handler the same task id.
+                task.error(_copy_task(args[0]), *args[1:], **kwargs)
+            else:
+                task.error(*args, **kwargs)
         return self
 
 
