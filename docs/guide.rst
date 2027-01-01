@@ -1225,9 +1225,9 @@ What happens when a :py:class:`chord` is enqueued?
     A sub-task that is skipped without executing (because it was revoked,
     expired, or cancelled by a pre-execute hook) still counts towards chord
     completion and contributes ``huey.SKIPPED`` as its result. A sub-task
-    that is interrupted by an abrupt consumer shutdown, however, is lost
-    (tasks are delivered at-most-once), in which case the callback will not
-    fire.
+    that is interrupted by an abrupt consumer shutdown, however, is lost, in
+    which case the callback will not fire. With :ref:`acks=True <acks>` the
+    sub-task is dead-lettered, and can be requeued to complete the chord.
 
 Enqueueing a :py:class:`chord` returns a :py:class:`ChordResult`:
 
@@ -1583,7 +1583,7 @@ task. A long task can extend its own lease:
 
 If a task outlives its lease it appears in the dead-letter queue while it is
 running, and is removed when it finishes. Requeueing it in the meantime runs it
-twice.
+twice, and the worker logs a warning.
 
 .. warning::
     Do not combine ``acks=True`` with a ``SIGNAL_INTERRUPTED`` handler that

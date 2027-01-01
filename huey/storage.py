@@ -87,6 +87,9 @@ class BaseStorage(object):
     def ack(self, receipt):
         """
         Acknowledge a task returned by `reserve()`.
+
+        :return: False if the receipt is no longer valid, e.g. the task was
+                 requeued from the dead-letter queue.
         """
         pass
 

@@ -316,6 +316,21 @@ class AckTests(object):
         self.huey.execute(task)
         self.assertIsNone(task.receipt)
 
+    def test_lost_lease_warning(self):
+        @self.huey.task()
+        def task_a(lose_lease):
+            if lose_lease:
+                self.s.flush_all()
+
+        worker, _ = self.consumer(workers=1).worker_threads[0]
+        with mock.patch.object(worker, '_logger') as logger:
+            task_a(False)
+            worker.loop()
+            self.assertEqual(logger.warning.call_count, 0)
+            task_a(True)
+            worker.loop()
+            self.assertEqual(logger.warning.call_count, 1)
+
     def test_dlq(self):
         s = self.short_lease()
         for data in (b't1', b't2', b't3'):

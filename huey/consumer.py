@@ -135,7 +135,10 @@ class Worker(BaseProcess):
                                            'of task %s.', task.id)
                 else:
                     try:
-                        self.huey.ack(task)
+                        if self.huey.ack(task) is False:
+                            self._logger.warning(
+                                'Task %s lost its lease before it finished, '
+                                'it may run more than once.', task.id)
                     except Exception:
                         self._logger.exception('Unhandled error ack-ing '
                                                'task %s.', task.id)

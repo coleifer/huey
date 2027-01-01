@@ -263,11 +263,15 @@ tasks will be interrupted.
 To swap the two signals, run the consumer with ``--graceful-signal=TERM``. To
 put an upper bound on a graceful shutdown, use ``--shutdown-timeout``.
 
-Huey does not guarantee at-least-once delivery of messages, and does not do
-acknowledgement of completed tasks. This means that if you terminate the
-consumer **without** letting it finish any currently-executing tasks, those
-tasks will be lost. To be alerted when this occurs, you can use Huey's
-:ref:`signals` (specifically ``signals.SIGNAL_INTERRUPTED``).
+By default a task is removed from the queue before it runs. This means that if
+you terminate the consumer **without** letting it finish any
+currently-executing tasks, those tasks will be lost. To be alerted when this
+occurs, you can use Huey's :ref:`signals` (specifically
+``signals.SIGNAL_INTERRUPTED``).
+
+Huey supports acknowledgement of completed tasks with the Redis and hueystore
+storages. Specify ``acks=True`` and interrupted tasks are moved to a dead-letter
+queue, where they can be requeued. See :ref:`acks`.
 
 .. _consumer-deployments:
 

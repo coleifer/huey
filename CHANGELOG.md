@@ -3,6 +3,9 @@ Changelog
 
 ## master
 
+* Log a warning when a task finishes after losing its lease, for example if it
+  was requeued from the dead-letter queue while it was still running.
+
 [View commits](https://github.com/coleifer/huey/compare/3.6.1...master)
 
 ## 3.6.1

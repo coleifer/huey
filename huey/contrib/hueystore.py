@@ -98,7 +98,7 @@ class HueyStoreStorage(BaseStorage):
         return (data, receipt)
 
     def ack(self, receipt):
-        return self.cmd('ACK', self.name, receipt)
+        return self.cmd('ACK', self.name, receipt) != 0
 
     def touch(self, receipt, timeout=None):
         timeout = ttl_to_ms(timeout or self.lease_timeout)
